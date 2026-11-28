@@ -929,12 +929,21 @@ describe('visual-ci import (CLI)', () => {
     const { code, out } = await runCli(['import', ciRunDir, '-c', 'review.config.json'], { cwd });
     expect(code, out).toBe(0);
     expect(out).toContain('Imported 1 run into review-storage');
+    // The serve hint keeps -c, so the dashboard opens the same storage.
+    expect(out).toContain(`Open the dashboard with \`${cliCommand({ cwd })} serve -c review.config.json\` to review them.`);
     const db = new Database(path.join(cwd, 'review-storage', 'data.sqlite'), { readonly: true });
     try {
       expect(db.prepare('SELECT id, imported_at IS NOT NULL AS imported FROM test_runs').all()).toEqual([{ id: 'ci_diff', imported: 1 }]);
     } finally {
       db.close();
     }
+  }, 30000);
+
+  it('quotes a -c path with spaces in the serve hint', async () => {
+    fs.writeFileSync(path.join(cwd, 'my review.json'), '{ "storageDir": "spaced-storage" }');
+    const { code, out } = await runCli(['import', ciRunDir, '-c', 'my review.json'], { cwd });
+    expect(code, out).toBe(0);
+    expect(out).toContain(`\`${cliCommand({ cwd })} serve -c 'my review.json'\``);
   }, 30000);
 
   it('never prints raw control characters from a malicious archive', async () => {

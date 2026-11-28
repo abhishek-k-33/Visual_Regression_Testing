@@ -15,7 +15,7 @@ import { EXIT, STDOUT_TARGET, CliError, buildResult, writeResult, sanitizeMessag
 import { jsonTargetConflict, jsonTargetShapeProblem } from './jsonTarget.js';
 import { createLogger } from './logger.js';
 import { toDisplayPath } from './display.js';
-import { cliCommand } from './invocation.js';
+import { cliCommand, shellQuote } from './invocation.js';
 import { resolveServeOptions, isLoopbackHost, exposedWarning } from './serve.js';
 import { installBrowsers } from './installBrowsers.js';
 import { loadDatabase, DatabaseDriverError } from './database.js';
@@ -498,7 +498,9 @@ program
         console.log(`    ${run.id}  ${run.status}, ${run.snapshots} snapshot${plural}${notes.length ? `  (${notes.join('; ')})` : ''}`);
         console.log(`      http://localhost:${dashboardPort}${run.url}`);
       }
-      console.log(`\n  Open the dashboard with \`${cliCommand()} serve\` to review them.\n`);
+      // With the same -c, so the dashboard shows the storage the runs went into.
+      const serveArgs = options.config ? ` -c ${shellQuote(options.config)}` : '';
+      console.log(`\n  Open the dashboard with \`${cliCommand()} serve${serveArgs}\` to review them.\n`);
     } catch (err) {
       // Backstop: messages can quote names from the archive (importRuns already escapes them).
       console.error(`\n[ERROR] Import failed: ${sanitizeForDisplay(String(err?.message ?? err))}\n`);
