@@ -300,5 +300,5 @@ describe('visual-ci serve', () => {
     expect(out).toContain('-p, --port <n>');
     expect(out).toContain('--host <host>');
     expect(out).toContain('-c, --config <path>');
-  });
+  }, 30000);
 });

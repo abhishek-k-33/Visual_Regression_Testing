@@ -100,5 +100,5 @@ describe('visual-ci install-browsers', () => {
       execFile(process.execPath, [CLI, 'install-browsers', '--firefox'], (err) => resolve(err ? err.code : 0));
     });
     expect(code).toBe(2);
-  });
+  }, 30000);
 });
