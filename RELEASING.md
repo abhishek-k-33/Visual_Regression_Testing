@@ -1,0 +1,155 @@
+# Releasing visual-ci
+
+This is the checklist for publishing a new version. A release puts visual-ci in three places:
+
+| Where | What people use it for |
+| :--- | :--- |
+| **npm** (`visual-ci` on [npmjs.com](https://www.npmjs.com/package/visual-ci)) | `npm i -D visual-ci`, and the `npx -y visual-ci@<version> import ...` command in the pull request comment |
+| **GHCR** (`ghcr.io/abhishek-k-33/visual-ci`, GitHub's container registry) | The GitHub Action pulls this ready-made Docker image instead of building it (about 45 s saved per job) |
+| **GitHub** (a release page, and the moving tag `v0`) | `uses: abhishek-k-33/Visual_Regression_Testing@v0` in other people's workflows |
+
+The workflow `.github/workflows/release.yml` does all three when you push a version tag such as `v0.9.1`. It publishes to npm with **trusted publishing**: npm trusts this repository's `release.yml` workflow directly (through a short-lived OIDC token that GitHub gives the job), so no npm password or token is stored anywhere.
+
+npm has one catch: a trusted publisher can only be set up for a package that **already exists**. So version **0.9.0 is published once by hand**, and from **0.9.1** on everything goes through the workflow.
+
+> This file is not part of the npm package (`files` in `package.json` leaves it out).
+
+---
+
+## One-time setup (version 0.9.0)
+
+### 1. Create an npm account with two-factor authentication
+
+1. Sign up at [npmjs.com/signup](https://www.npmjs.com/signup) and confirm your email.
+2. Turn on **two-factor authentication** (2FA): your avatar → **Account** → **Two-Factor Authentication** → *Enable 2FA*. Pick an authenticator app (or a security key). From then on, npm asks for a one-time code (an **OTP**, the 6-digit number in your app) whenever you publish.
+3. Check that the name is still free: [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) should say *not found*.
+
+### 2. Publish 0.9.0 by hand
+
+In a terminal:
+
+```bash
+npm login
+```
+
+`npm login` opens the browser to sign you in to npm and stores a login on your computer (in `~/.npmrc`, outside the project). Check it with `npm whoami`, which prints your npm user name.
+
+Then, from a **clean, up-to-date `main`** of this repository:
+
+```bash
+git switch main && git pull           # the newest main
+git status                            # must say "nothing to commit, working tree clean"
+npm ci && npm test && npm publish --access public
+```
+
+What each part does:
+
+- `npm ci` installs exactly the dependency versions in `package-lock.json` (it deletes `node_modules` first, so nothing old is left over).
+- `npm test` runs the whole test suite. If any test fails, the `&&` stops here and nothing is published.
+- `npm publish --access public` uploads the package to npm. First it runs the `prepublishOnly` script, `node scripts/check-package.js`, which refuses to publish if the package would contain anything it shouldn't (only `src/` code, `README.md`, `LICENSE` and `package.json` are allowed; never `.env` files or databases). Then npm asks for your **OTP**: type the code from your authenticator app.
+
+Check that it worked: [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) shows version 0.9.0, and `npm view visual-ci version` prints `0.9.0`.
+
+> A published version can never be changed or reused, even after deleting it. If something is wrong, fix it and publish the next version (0.9.1).
+
+### 3. Set up the trusted publisher on npmjs.com
+
+On [npmjs.com](https://www.npmjs.com): open the package **visual-ci** → **Settings** → **Trusted publishing** → choose **GitHub Actions**, and fill in exactly:
+
+| Field | Value |
+| :--- | :--- |
+| Organization or user | `abhishek-k-33` |
+| Repository | `Visual_Regression_Testing` |
+| Workflow filename | `release.yml` |
+| Environment name | *(leave empty)* |
+
+Save it. The values must match exactly (upper and lower case too): npm compares them with the workflow run that asks to publish.
+
+> **Do step 7 within 2 days.** A new trusted-publisher setting has to be used by a real publish within about two days, or npm drops it and you have to add it again.
+
+### 4. Lock down publishing
+
+Still in the package **Settings** → **Publishing access**, choose **Require two-factor authentication and disallow tokens** and save. Now nobody can publish with a stolen npm token: only you by hand (with your OTP) and the trusted `release.yml` workflow.
+
+### 5. Push the tag v0.9.0
+
+This creates the Docker image, the GitHub release and the `v0` tag for 0.9.0. The npm step sees that 0.9.0 is already on npm and skips it (that is expected, not an error).
+
+The tag must be on the same commit you published in step 2 (same code on npm and in the image). If you have not pulled anything since, that is simply `HEAD`:
+
+```bash
+git log -1 --oneline                  # the commit you published in step 2
+git tag v0.9.0                        # (if main moved on since: git tag v0.9.0 <that commit's sha>)
+git push origin v0.9.0
+```
+
+Then watch **Actions → Release** on GitHub. The jobs run in this order:
+
+```
+verify ──┬── npm ────┬── release
+         └── image ──┘
+```
+
+- **verify** checks that the tag (`v0.9.0`) is exactly `v` + the version in `package.json`, then runs the tests and the package check.
+- **npm** says *"visual-ci@0.9.0 is already on npm: not publishing it again."*
+- **image** builds the Docker image and pushes `ghcr.io/abhishek-k-33/visual-ci:0.9.0`, `:0` and `:latest`.
+- **release** creates the GitHub release *v0.9.0* (with notes generated from the merged pull requests) and creates the tag `v0`.
+
+### 6. Make the image public
+
+The first push creates the image as a **private** package, so other people's workflows can't pull it yet (the action then quietly builds the image itself instead, which still works, only slower).
+
+On GitHub: your profile → **Packages** → **visual-ci** → **Package settings** (right side) → **Danger Zone** → **Change visibility** → **Public**, and type the package name to confirm. This is needed only once; later versions stay public.
+
+Check it from any computer: `docker pull ghcr.io/abhishek-k-33/visual-ci:0.9.0` works without logging in.
+
+### 7. Release 0.9.1 through the workflow
+
+This proves that trusted publishing works end to end (and it uses the trusted publisher within its 2-day window).
+
+1. On a new branch, bump the version:
+
+   ```bash
+   git switch main && git pull
+   git switch -c release/0.9.1
+   npm version 0.9.1 --no-git-tag-version   # changes package.json and package-lock.json only
+   ```
+
+   Then replace `0.9.0` with `0.9.1` in `README.md` (it pins `visual-ci@<version>` and `v<version>` in its commands): until every one is changed, `npm test` fails and lists the old versions it still finds. Commit (`chore: release 0.9.1`), push, open a pull request and merge it once CI is green.
+
+2. Tag the merged commit and push the tag:
+
+   ```bash
+   git switch main && git pull
+   git tag v0.9.1 && git push origin v0.9.1
+   ```
+
+3. In **Actions → Release**, the **npm** job now really publishes. Afterwards [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) shows 0.9.1 with a **provenance** badge ("Built and signed on GitHub Actions"): that proves it came from this workflow. The image `:0.9.1` is pushed, `v0` moves to the new commit, and the GitHub release *v0.9.1* appears.
+
+---
+
+## Every later release
+
+1. Bump the version in a pull request (`npm version <x.y.z> --no-git-tag-version`, plus `README.md`), merge it.
+2. `git switch main && git pull && git tag v<x.y.z> && git push origin v<x.y.z>`.
+
+A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `next` (so `npm i visual-ci` still installs the last full release), gets only the image tag `:1.0.0-rc.1`, is marked as a prerelease on GitHub, and does **not** move `v1`.
+
+**Try it first (dry run):** **Actions → Release → Run workflow** keeps *dry-run* ticked by default. It runs every check and builds the image, but publishes nothing to npm, pushes nothing to GHCR, and creates no release or tag. Only an unticked *dry-run* on a tag (pick the tag under *Use workflow from*) does a real release, for example to retry one that failed half-way: the steps that already worked are skipped (the npm version exists, the release exists).
+
+`v1` (and `uses: ...@v1`) comes with version 1.0.0.
+
+---
+
+## Troubleshooting
+
+- **`npm error code ENEEDAUTH`** (or `E404`/`E403` on publish) in the npm job: npm did not accept the workflow as a trusted publisher. Almost always one of:
+  - the workflow filename on npmjs.com is not exactly `release.yml`, or the user/repository name differs (`abhishek-k-33` / `Visual_Regression_Testing`);
+  - an **environment** was entered on npmjs.com (leave it empty: the workflow uses none);
+  - the job lost `permissions: id-token: write` (`tests/release.test.js` checks it is there);
+  - npm older than 11.5.1 (the job updates it; check the *Use npm 11.5.1 or Newer* step's log).
+- **"the tag v… does not match the package.json version …"** in verify: the tag points at a commit whose `package.json` has another version. Delete the wrong tag (`git push origin :refs/tags/v0.9.1` and `git tag -d v0.9.1`), bump the version in a pull request, merge, and tag the merged commit.
+- **The trusted publisher stopped working after a few days:** it expired because no publish used it within about 2 days. Add it again on npmjs.com (step 3) and release the next version soon after.
+- **`docker pull ghcr.io/abhishek-k-33/visual-ci:…` says "denied" or "unauthorized":** the package is still private (step 6).
+- **"… is already on npm: not publishing it again"** when you did not expect it: that version exists, and npm never allows publishing the same version twice. Bump to the next version.
+- **A job failed half-way:** fix the cause, then **Run workflow** on the same tag with *dry-run* unticked. Steps that are already done are skipped.
