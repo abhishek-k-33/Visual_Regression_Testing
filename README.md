@@ -60,7 +60,7 @@ An open-source, self-hosted visual regression testing engine and interactive rev
 
 ```text
 Visual Regression Testing Project/
-├── package.json                   # The visual-ci npm package: bin, files whitelist, engines, scripts, dependencies
+├── package.json                   # The visual-ci npm package: bin, files allowlist (.js/.ejs/.css under src/), engines, scripts
 ├── LICENSE                        # MIT
 ├── visual.config.json             # Visual regression test specifications
 ├── Dockerfile                     # Standardized Playwright + Ubuntu font container
@@ -84,6 +84,7 @@ Visual Regression Testing Project/
 │   │   ├── serve.js               # `visual-ci serve` port/host options (flags > PORT/VISUAL_CI_HOST > 4000/127.0.0.1)
 │   │   ├── installBrowsers.js     # `visual-ci install-browsers`: runs our own Playwright's `install chromium`
 │   │   ├── invocation.js          # How to run visual-ci again, for hints (never a bare `npx visual-ci` that would hit npm)
+│   │   ├── database.js            # loadDatabase(): db.js + a better-sqlite3 check, one clear error with the fix
 │   │   ├── capture.js             # Playwright multi-viewport capture engine
 │   │   ├── compare.js             # Pixel comparison and canvas dimension normalizer
 │   │   ├── manifest.js            # Writes run.json, the per-run record that travels with CI artifacts
@@ -99,7 +100,8 @@ Visual Regression Testing Project/
 │   │   ├── actionReport.js        # The action's result step: JSON result -> outputs, container -> runner paths, upload decision
 │   │   └── prComment.js           # The action's pull request comment: render the result, update the bot's sticky comment
 │   ├── shared/
-│   │   └── text.js                # No-dependency text helpers (sanitizeForDisplay, mdCode) for the CLI, the server and the action
+│   │   ├── text.js                # No-dependency text helpers (sanitizeForDisplay, mdCode) for the CLI, the server and the action
+│   │   └── packageSpec.js         # Where printed npx commands get visual-ci from (github: until the npm release)
 │   └── server/                    # Web review dashboard & REST API
 │       ├── app.js                 # Express server configuration; startServer({ port, host })
 │       ├── db.js                  # SQLite schema and queries
@@ -130,6 +132,7 @@ Visual Regression Testing Project/
 │               ├── review-actions.js # Approve / Reject buttons and "Approve all pending"
 │               └── shortcuts.js   # Run page keyboard shortcuts (j/k/a/r/1-3/?) and help dialog
 ├── scripts/
+│   ├── check-package.js           # prepublishOnly: npm pack --dry-run must hold only the allowlist, nothing secret-looking
 │   ├── demo-app.js                # Static demo site (the visual CI target) with original/regressed/redesign variants
 │   ├── serve-demo.js              # Serves the demo site on :4567 (npm run demo:serve; DEMO_VARIANT=regressed|redesign for a changed page)
 │   ├── demo.js                    # Interactive regression demo (npm run demo)
@@ -169,10 +172,10 @@ Visual Regression Testing Project/
     ├── server.test.js             # Express REST API and dashboard view tests (incl. route history)
     ├── serve.test.js              # visual-ci serve / startServer: free port, -c storageDir, PORT, SIGINT/SIGTERM, exit 2 cases
     ├── install-browsers.test.js   # visual-ci install-browsers: our Playwright's CLI, exact argv (fake spawn), --dry-run, exit codes
-    ├── lazy-imports.test.js       # Loader hook breaks better-sqlite3: --version, --help, capture still work; test/import/serve exit 2
+    ├── lazy-imports.test.js       # Loader hook breaks better-sqlite3 (package or binary) or Playwright: what still works, test warns once, import/serve exit 2
     ├── invocation.test.js         # cliCommand(): the command hints show (never a bare npx visual-ci where it is not installed)
-    ├── package.test.js            # npm pack --dry-run: what the package ships and leaves out; package.json, LICENSE
-    ├── fixtures/broken-better-sqlite3/ # node --import hook that makes every import of better-sqlite3 fail
+    ├── package.test.js            # npm pack --dry-run: what ships, stray files left out, check-package.js refuses them; package.json, LICENSE
+    ├── fixtures/broken-modules/   # node --import hook (VRT_BREAK): better-sqlite3 missing or without its binary, Playwright missing
     ├── storage-dir.test.js        # Custom storageDir honoured by CLI and dashboard
     ├── urls.test.js               # Base-path URL helpers
     ├── viewModels.test.js         # Template data shaping, /storage URL mapping, history model, snapshot counts
@@ -222,6 +225,10 @@ npx visual-ci serve                                       # review the results o
 ```
 
 `npx visual-ci ...` runs the copy installed in your project (it is only safe where visual-ci is installed, see above). In `package.json` scripts, plain `visual-ci ...` works too.
+
+**The run database needs better-sqlite3**, a native module with prebuilt binaries for Linux (glibc and musl), macOS and Windows on x64 and arm64. If it can't be loaded (another platform, or a broken install), `visual-ci test` still runs and keeps its exit code: it warns once that the run won't appear in the dashboard, and `run.json` and the `--json` result are written as usual. `serve` and `import` need the database and exit with `2`, saying how to fix it: reinstall on a supported platform, or build it from source with `npm run build-release` inside `node_modules/better-sqlite3` (needs Python, make and a C++ compiler). `capture`, `install-browsers`, `--help` and `--version` don't load it (nor Playwright, except `capture`).
+
+**What the package contains:** only `.js`, `.ejs` and `.css` files under `src/`, plus `README.md` and `LICENSE` (the `files` allowlist). Before publishing, `prepublishOnly` runs `scripts/check-package.js`, which reads `npm pack --dry-run` and refuses anything else, and anything that looks like a secret or a database (`.env*`, `*.sqlite*`, `*.pem`, `*.key`, `.npmrc`). Run it yourself with `npm run check:package`.
 
 ### Installation (from a checkout of this repository)
 
@@ -829,7 +836,7 @@ The project includes pre-configured automation for GitHub Actions (`.github/work
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 943 Vitest unit, integration & browser tests
+# Run all 967 Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -862,9 +869,9 @@ node tests/verify-phase-5.js
  ✓ tests/json-target.test.js (7 tests)
  ✓ tests/capture-errors.test.js (8 tests)
  ✓ tests/install-browsers.test.js (8 tests)
- ✓ tests/invocation.test.js (6 tests)
- ✓ tests/lazy-imports.test.js (7 tests)
- ✓ tests/package.test.js (12 tests)
+ ✓ tests/invocation.test.js (9 tests)
+ ✓ tests/lazy-imports.test.js (14 tests)
+ ✓ tests/package.test.js (16 tests)
  ✓ tests/demo-app.test.js (8 tests)
  ✓ tests/build-static-demo.test.js (14 tests)
  ✓ tests/db.test.js (19 tests)
@@ -873,25 +880,25 @@ node tests/verify-phase-5.js
  ✓ tests/action-report.test.js (65 tests)
  ✓ tests/pr-comment.test.js (83 tests)
  ✓ tests/manifest.test.js (19 tests)
- ✓ tests/import.test.js (103 tests)
+ ✓ tests/import.test.js (104 tests)
  ✓ tests/upload-import.test.js (24 tests)
  ✓ tests/import-ui.test.js (11 tests)
  ✓ tests/per-run-baselines.test.js (11 tests)
  ✓ tests/approve-all.test.js (21 tests)
  ✓ tests/approve-all-api.test.js (12 tests)
  ✓ tests/server.test.js (52 tests)
- ✓ tests/serve.test.js (15 tests)
+ ✓ tests/serve.test.js (21 tests)
  ✓ tests/storage-dir.test.js (3 tests)
  ✓ tests/urls.test.js (3 tests)
  ✓ tests/viewModels.test.js (32 tests)
  ✓ tests/theme-contrast.test.js (9 tests)
  ✓ tests/responsive-theme.test.js (9 tests)
- ✓ tests/reporter.test.js (13 tests)
+ ✓ tests/reporter.test.js (16 tests)
  ✓ tests/a11y-axe.test.js (14 tests)
  ✓ tests/keyboard-ui.test.js (20 tests)
 
  Test Files  39 passed (39)
-      Tests  943 passed (943)
+      Tests  967 passed (967)
 ```
 
 ---
