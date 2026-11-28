@@ -2,13 +2,16 @@ import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import fs from 'node:fs';
 import { CLI_FILE, cliCommand, shellQuote } from '../src/cli/invocation.js';
-import { IMPORT_PACKAGE_SPEC } from '../src/shared/packageSpec.js';
+import { PACKAGE_NAME, RELEASE_VERSION, packageSpec, npxCommand } from '../src/shared/packageSpec.js';
 import { IMPORT_PACKAGE_SPEC as PR_COMMENT_SPEC } from '../src/ci/prComment.js';
 
+const PKG_VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+const PINNED = `npx -y visual-ci@${PKG_VERSION}`;
+
 // cliCommand() is what hints tell users to type ("Install it with: <command>
-// install-browsers"). It must never be a bare `npx visual-ci` unless npx will resolve
-// it to a local install: before the package is published, npx would otherwise run
-// whatever the npm registry has under that name.
+// install-browsers"). It must never be a bare, unpinned `npx visual-ci` unless npx will
+// resolve it to a local install: npx would otherwise run whatever version is latest on
+// npm. Where visual-ci is not installed it is `npx -y visual-ci@<this version>`.
 describe('cliCommand', () => {
   const at = (...parts) => path.join(path.sep, ...parts);
 
@@ -33,21 +36,27 @@ describe('cliCommand', () => {
     expect(cliCommand({ file, cwd: at('home', 'me', 'app', 'packages', 'web') })).toBe('npx visual-ci');
   });
 
-  it('run through npx from GitHub (npx cache): the same npx -p command, never a bare npx visual-ci', () => {
+  it('run through npx (npx cache): npx -y visual-ci@<this version>, never a bare npx visual-ci', () => {
     const file = at('home', 'me', '.npm', '_npx', '0123abcd', 'node_modules', 'visual-ci', 'src', 'cli', 'index.js');
-    expect(cliCommand({ file, cwd: at('home', 'me', 'app') })).toBe(`npx -y -p ${IMPORT_PACKAGE_SPEC} visual-ci`);
-    expect(IMPORT_PACKAGE_SPEC).toBe('github:abhishek-k-33/Visual_Regression_Testing');
+    expect(cliCommand({ file, cwd: at('home', 'me', 'app') })).toBe(PINNED);
+    expect(cliCommand({ file, cwd: at('home', 'me', 'app'), version: '1.0.0-rc.1' })).toBe('npx -y visual-ci@1.0.0-rc.1');
   });
 
-  it('inside the GitHub Action\'s container (GITHUB_ACTIONS=true, visual-ci in /app): the npx -p form the reader can run', () => {
+  it('inside the GitHub Action\'s container (GITHUB_ACTIONS=true, visual-ci in /app): the pinned npx command the reader can run', () => {
     const file = '/app/src/cli/index.js';
     const cwd = '/github/workspace';
-    expect(cliCommand({ file, cwd, env: { GITHUB_ACTIONS: 'true' } })).toBe(`npx -y -p ${IMPORT_PACKAGE_SPEC} visual-ci`);
+    expect(cliCommand({ file, cwd, env: { GITHUB_ACTIONS: 'true' } })).toBe(PINNED);
     // Not in Actions (e.g. the Docker dashboard): a checkout in /app, as before.
     expect(cliCommand({ file, cwd: '/app', env: {} })).toBe('node src/cli/index.js');
     // In Actions but from a checkout (this repository's own workflow): node <path>.
     expect(cliCommand({ file: '/home/runner/work/r/r/src/cli/index.js', cwd: '/home/runner/work/r/r', env: { GITHUB_ACTIONS: 'true' } }))
       .toBe('node src/cli/index.js');
+  });
+
+  it('without a readable version, the npx cases fall back to visual-ci (never an unpinned npx)', () => {
+    const npxCache = at('home', 'me', '.npm', '_npx', '0123abcd', 'node_modules', 'visual-ci', 'src', 'cli', 'index.js');
+    expect(cliCommand({ file: npxCache, cwd: at('home', 'me'), version: 'unknown' })).toBe('visual-ci');
+    expect(cliCommand({ file: '/app/src/cli/index.js', cwd: '/github/workspace', env: { GITHUB_ACTIONS: 'true' }, version: 'unknown' })).toBe('visual-ci');
   });
 
   it('installed somewhere else (a global install): visual-ci, which is on the PATH', () => {
@@ -66,10 +75,26 @@ describe('cliCommand', () => {
   });
 });
 
-describe('IMPORT_PACKAGE_SPEC', () => {
-  it('lives in src/shared (no imports), so the CLI does not load the action\'s code; prComment.js re-exports it', () => {
-    expect(PR_COMMENT_SPEC).toBe(IMPORT_PACKAGE_SPEC);
-    expect(fs.readFileSync('src/shared/packageSpec.js', 'utf8')).not.toMatch(/^import /m);
+describe('packageSpec / npxCommand (src/shared/packageSpec.js)', () => {
+  it('pin the npm package to an exact release version', () => {
+    expect(PACKAGE_NAME).toBe('visual-ci');
+    expect(packageSpec('0.9.0')).toBe('visual-ci@0.9.0');
+    expect(packageSpec('1.0.0-rc.1')).toBe('visual-ci@1.0.0-rc.1');
+    expect(npxCommand('0.9.0')).toBe('npx -y visual-ci@0.9.0');
+    expect(npxCommand(PKG_VERSION)).toBe(PINNED);
+    expect(PKG_VERSION).toMatch(RELEASE_VERSION);
+  });
+
+  it('return null for anything that is not a release version (no unpinned or range spec)', () => {
+    for (const v of [undefined, null, '', 'unknown', 'latest', 'next', '^0.9.0', '0.9', '0.9.0 ', '01.0.0', '1.0.0+build', '1.0.0; rm -rf ~', 7]) {
+      expect(packageSpec(v), String(v)).toBeNull();
+      expect(npxCommand(v), String(v)).toBeNull();
+    }
+  });
+
+  it('src/shared stays import-free (copied alone into the action\'s scripts folder); the CLI never loads the action\'s code', () => {
+    expect(PR_COMMENT_SPEC).toBe(packageSpec(PKG_VERSION));
+    expect(fs.readFileSync('src/shared/packageSpec.js', 'utf8')).not.toMatch(/^\s*import\b|\bimport\s*\(|\brequire\s*\(/m);
     expect(fs.readFileSync('src/cli/invocation.js', 'utf8')).not.toContain('../ci/');
   });
 });

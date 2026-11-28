@@ -30,6 +30,7 @@ const action = readYaml('action.yml');
 const workflow = readYaml('.github/workflows/visual-ci.yml');
 const selftest = readYaml('.github/workflows/action-selftest.yml');
 const readme = fs.readFileSync('README.md', 'utf8');
+const PKG_VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
 const steps = action.runs.steps;
 const stepById = (id) => steps.find((s) => s.id === id);
 const stepByName = (name) => steps.find((s) => s.name === name);
@@ -1604,7 +1605,7 @@ describe('the pull request comment, step by step (canned results)', { timeout: 6
     expect(body).toContain('### ❌ Visual CI found visual changes');
     expect(body).toContain('| 🔴 Changed | ``/pri`ci\\|ng`` | `mobile` | 4.44% |');
     expect(body).toContain('[Artifact `visual-regression-diffs`](https://github.com/o/r/actions/runs/4242/artifacts/9001)');
-    expect(body).toContain("gh run download 4242 -R o/r -n 'visual-regression-diffs' -D vrt-4242 && npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci import vrt-4242");
+    expect(body).toContain(`gh run download 4242 -R o/r -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-ci@${PKG_VERSION} import vrt-4242`);
     expect(body).toContain('commit `feedfac`'); // the PR head, not GITHUB_SHA (0123456...)
     expect(body).not.toContain('0123456');
     expect(r.outputs).toMatchObject({ 'comment-url': 'https://github.com/o/r/pull/17#issuecomment-777', 'comment-action': 'created', status: 'failed', 'exit-code': '1' });
@@ -1861,7 +1862,7 @@ describe.skipIf(!HOST_BROWSERS)('the whole action against a real page (fake dock
     const body = r.results.comment.calls.create[0].body;
     expect(body).toContain('1 snapshot: 1 changed, 0 passed.');
     expect(body).toMatch(/^\| 🔴 Changed \| `\/` \| `desktop` \| \d+\.\d\d% \|$/m);
-    expect(body).toContain("-n 'visual-regression-diffs' -D vrt-4242 && npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci import vrt-4242");
+    expect(body).toContain(`-n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-ci@${PKG_VERSION} import vrt-4242`);
     expect(r.results['Set the result'].code).toBe(1);
   });
 
