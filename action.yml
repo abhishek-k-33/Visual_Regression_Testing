@@ -65,7 +65,7 @@ inputs:
     required: false
     default: ''
   image:
-    description: Optional prebuilt image to pull and run instead of building this action's Dockerfile. It must contain this tool at /app.
+    description: Optional prebuilt image to pull and run instead of the default, which is the published ghcr.io/abhishek-k-33/visual-ci image of this action's version when it was built from the same files (else the action builds its Dockerfile; always with uses ./). It must contain this tool at /app.
     required: false
     default: ''
   comment:
@@ -217,7 +217,7 @@ runs:
           fail "retention-days must be a whole number from 1 to 90, or empty."
         fi
         if [ -n "$INPUT_IMAGE" ] && ! [[ "$INPUT_IMAGE" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$ ]]; then
-          fail "image must be an image reference such as ghcr.io/owner/visual-ci:1.0.0."
+          fail "image must be an image reference such as ghcr.io/owner/visual-ci:0.9.0."
         fi
 
         # src/ci/prComment.js checks it again (COMMENT_ID_PATTERN): it becomes the comment's marker.
@@ -240,6 +240,8 @@ runs:
       shell: bash
       env:
         INPUT_IMAGE: ${{ inputs.image }}
+        PUBLISHED_IMAGE: ghcr.io/abhishek-k-33/visual-ci
+        SOURCE_LABEL: io.github.abhishek-k-33.visual-ci.source-sha256
       run: |
         # A read-only copy of the action's own scripts for the github-script steps (which
         # hold the token), made before the browser container runs. With uses: ./ the
@@ -256,13 +258,49 @@ runs:
         chmod -R a-w -- "$scripts"
         echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
 
+        # Built from this action's own folder (Dockerfile + .dockerignore at its root).
+        build() {
+          ref="visual-ci-action:local"
+          docker build -t "$ref" "$GITHUB_ACTION_PATH"
+        }
+        # Inside the workspace (uses: ./ or uses: ./some/folder): the code under test,
+        # e.g. this repository's own pull requests. Compared as written and with symlinks
+        # resolved; either match counts.
+        within() { [ -n "$2" ] && { [ "$1" = "$2" ] || [[ "$1" == "$2"/* ]]; }; }
+        resolved() { if [ -n "$1" ]; then (cd -P -- "$1" 2>/dev/null && pwd) || true; fi; }
+        action_dir="${GITHUB_ACTION_PATH%/}"
+        workspace="${GITHUB_WORKSPACE%/}"
+
         if [ -n "$INPUT_IMAGE" ]; then
           ref="$INPUT_IMAGE"
           docker pull "$ref"
+        elif within "$action_dir" "$workspace" || within "$(resolved "$action_dir")" "$(resolved "$workspace")"; then
+          # Always built: a published image of the same version would hold older code.
+          build
         else
-          # Built from this action's own checkout (Dockerfile + .dockerignore at its root).
-          ref="visual-ci-action:local"
-          docker build -t "$ref" "$GITHUB_ACTION_PATH"
+          # Used from GitHub (uses: owner/repo@ref): the release workflow publishes the
+          # image of every version, which saves the build (about 45 s). Used only if its
+          # source-hash label matches this folder (scripts/image-source-hash.sh), so a
+          # branch or commit with unreleased changes (@main) still runs its own code.
+          version="$(sed -nE 's/^  "version": "([^"]+)",?$/\1/p' "$GITHUB_ACTION_PATH/package.json" | head -n 1)"
+          published="$PUBLISHED_IMAGE:$version"
+          reason=""
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            reason="the action's package.json has no release version"
+          elif ! want="$(bash "$GITHUB_ACTION_PATH/scripts/image-source-hash.sh" "$GITHUB_ACTION_PATH")" || [ -z "$want" ]; then
+            reason="its source hash could not be computed"
+          elif ! docker pull --quiet "$published"; then
+            reason="it could not be pulled"
+          elif [ "$(docker image inspect --format "{{ index .Config.Labels \"$SOURCE_LABEL\" }}" "$published")" != "$want" ]; then
+            reason="it was built from other source files than this action (an unreleased commit or branch)"
+          fi
+          if [ -z "$reason" ]; then
+            ref="$published"
+            echo "Using the published image $published (built from the same files as this action)."
+          else
+            echo "::notice title=visual-ci::Not using the published image $published: $reason. Building the image instead."
+            build
+          fi
         fi
         echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
