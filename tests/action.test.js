@@ -788,7 +788,7 @@ if (args[0] === 'run') {
 }
 // A compromised browser rewriting the action's scripts in the (mounted) workspace.
 if (args[0] === 'run' && process.env.FAKE_DOCKER_TAMPER) {
-  for (const f of ['src/ci/actionReport.js', 'src/ci/prComment.js', 'src/shared/text.js']) {
+  for (const f of ['src/ci/actionReport.js', 'src/ci/prComment.js', 'src/shared/text.js', 'src/shared/packageSpec.js']) {
     fs.writeFileSync(path.join(process.env.FAKE_DOCKER_TAMPER, f), "throw new Error('tampered');\n");
   }
 }
@@ -1245,7 +1245,7 @@ describe('action steps (bash, with a fake docker)', { timeout: 60000 }, () => {
       const r = await runBashStep(runner, stepById('image'), {});
       expect(r.code, r.stderr).toBe(0);
       expect(r.outputs.scripts).toBe(scriptsDir());
-      for (const f of ['src/ci/prComment.js', 'src/ci/actionReport.js', 'src/shared/text.js', 'package.json']) {
+      for (const f of ['src/ci/prComment.js', 'src/ci/actionReport.js', 'src/shared/text.js', 'src/shared/packageSpec.js', 'package.json']) {
         const copy = path.join(scriptsDir(), f);
         expect(fs.readFileSync(copy, 'utf8'), f).toBe(fs.readFileSync(path.join(REPO, f), 'utf8'));
         expect(writable(copy), f).toBe(false);
