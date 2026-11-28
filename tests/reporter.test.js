@@ -5,8 +5,10 @@ import os from 'node:os';
 import {
   formatStatusBadge,
   generateSummaryMarkdown,
-  writeSummaryReport
+  writeSummaryReport,
+  BASELINES_DOCS_URL
 } from '../src/cli/reporter.js';
+import { cliCommand } from '../src/cli/invocation.js';
 
 describe('Reporter Module (Phase 5)', () => {
   let tmpDir;
@@ -106,9 +108,47 @@ describe('Reporter Module (Phase 5)', () => {
       expect(markdown).toContain('⚠️ **Action Required:** Visual differences were detected.');
       expect(markdown).toContain('visual-regression-diffs');
       expect(markdown).toContain('http://localhost:4000/runs/run_fail_456');
-      // The package's own command, not this repository's npm scripts (users don't have them).
-      expect(markdown).toContain('`npx visual-ci test --update-baselines` (in the project that has visual-ci installed)');
-      expect(markdown).not.toContain('npm run');
+      expect(markdown).not.toContain('npm run'); // this repository's scripts: users don't have them
+    });
+
+    describe('how to update the baselines', () => {
+      const failing = (extra) => generateSummaryMarkdown({
+        runId: 'run_hint',
+        passedCount: 0,
+        failedCount: 1,
+        results: [{ route: '/', viewport: 'desktop', status: 'DIFF', mismatchPercentage: 5 }],
+        ...extra
+      });
+
+      it('in GitHub Actions: the action\'s update-baselines input and the README section, never a bare npx visual-ci', () => {
+        const markdown = failing({ githubActions: true });
+        expect(markdown).toContain("create new baselines with the action's `update-baselines: true` input");
+        expect(markdown).toContain(`[Baselines in your repo](${BASELINES_DOCS_URL})`);
+        expect(BASELINES_DOCS_URL).toBe('https://github.com/abhishek-k-33/Visual_Regression_Testing#baselines-in-your-repo');
+        expect(markdown).not.toMatch(/npx (-y )?visual-ci/); // npx would fetch whatever owns the npm name
+        expect(markdown).not.toContain('test --update-baselines');
+      });
+
+      it('GITHUB_ACTIONS=true is the default signal', () => {
+        const previous = process.env.GITHUB_ACTIONS;
+        try {
+          process.env.GITHUB_ACTIONS = 'true';
+          expect(failing()).toContain('`update-baselines: true` input');
+          process.env.GITHUB_ACTIONS = 'false';
+          expect(failing()).not.toContain('`update-baselines: true` input');
+        } finally {
+          if (previous === undefined) delete process.env.GITHUB_ACTIONS;
+          else process.env.GITHUB_ACTIONS = previous;
+        }
+      });
+
+      it('elsewhere: the command for how this copy of visual-ci runs (cliCommand)', () => {
+        const fromCheckout = failing({ githubActions: false });
+        expect(fromCheckout).toContain(`update the baselines with \`${cliCommand()} test --update-baselines\` and commit them`);
+        expect(fromCheckout).toContain('`node src/cli/index.js test --update-baselines`'); // these tests run from a checkout
+        expect(fromCheckout).not.toMatch(/npx (-y )?visual-ci/);
+        expect(failing({ githubActions: false, cliCommand: 'npx visual-ci' })).toContain('`npx visual-ci test --update-baselines`');
+      });
     });
 
     it('handles new baseline records gracefully', () => {
