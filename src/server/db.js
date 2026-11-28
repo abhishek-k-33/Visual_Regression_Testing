@@ -13,6 +13,14 @@ export function getDefaultDbPath() {
   return path.join(getStorageRoot(), 'data.sqlite');
 }
 
+/**
+ * Throws if better-sqlite3 cannot load its native binary. It does that on the first
+ * `new Database()`, not when it is imported, so this opens (and closes) an in-memory one.
+ */
+export function assertDriverLoads() {
+  new Database(':memory:').close();
+}
+
 let dbInstance = null;
 
 /**

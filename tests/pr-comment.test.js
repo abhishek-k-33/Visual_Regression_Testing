@@ -716,6 +716,6 @@ describe('github-script can load it from the action checkout (no npm ci there)',
       }
     };
     visit(path.resolve('src/ci/prComment.js'));
-    expect([...seen].map((f) => path.relative(path.resolve('.'), f)).sort()).toEqual(['src/ci/actionReport.js', 'src/ci/prComment.js', 'src/shared/text.js']);
+    expect([...seen].map((f) => path.relative(path.resolve('.'), f)).sort()).toEqual(['src/ci/actionReport.js', 'src/ci/prComment.js', 'src/shared/packageSpec.js', 'src/shared/text.js']);
   });
 });

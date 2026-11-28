@@ -8,8 +8,6 @@ import { loadConfig, readConfiguredStorageDir } from './config.js';
 import { captureScreenshots, getSnapshotFilename, assertValidRunId } from './capture.js';
 import { compareSnapshot, sha256, DEFAULT_PIXELMATCH_THRESHOLD } from './compare.js';
 import { buildRunManifest, writeRunManifest, toSqliteTimestamp, getToolVersion, MANIFEST_FILENAME } from './manifest.js';
-import { createTestRun, createSnapshot, getDb, closeDb } from '../server/db.js';
-import { importRuns } from '../server/importRuns.js';
 import { sanitizeForDisplay } from '../shared/text.js';
 import { resolveStorageRoot } from '../server/paths.js';
 import { generateSummaryMarkdown, writeSummaryReport } from './reporter.js';
@@ -17,6 +15,15 @@ import { EXIT, STDOUT_TARGET, CliError, buildResult, writeResult, sanitizeMessag
 import { jsonTargetConflict, jsonTargetShapeProblem } from './jsonTarget.js';
 import { createLogger } from './logger.js';
 import { toDisplayPath } from './display.js';
+import { cliCommand, shellQuote } from './invocation.js';
+import { resolveServeOptions, isLoopbackHost, exposedWarning } from './serve.js';
+import { installBrowsers } from './installBrowsers.js';
+import { loadDatabase, DatabaseDriverError } from './database.js';
+
+// The database modules load better-sqlite3 (a native module) and the import code loads
+// yauzl, so they are imported only by the commands that need them (see loadDatabase):
+// capture, install-browsers, --help and --version keep working if better-sqlite3 is
+// broken, and test records its result without the database.
 
 /**
  * The --json result still owed if the command ends in an error or a crash: set once
@@ -193,6 +200,16 @@ program
       }
 
       const config = loadConfig(options.config, overrides);
+      // The database only feeds the dashboard: run.json and the --json result are the
+      // run's record (CI never needs the database). Without a working driver, say so once
+      // and carry on.
+      let database = null;
+      try {
+        database = await loadDatabase();
+      } catch (dbErr) {
+        if (!(dbErr instanceof DatabaseDriverError)) throw dbErr;
+        log.warn(`  [WARN] This run won't appear in the dashboard (run.json and any --json result are still written): ${sanitizeMessage(dbErr.message)}\n`);
+      }
       // Same root the dashboard uses (VISUAL_STORAGE_DIR > storageDir > ./storage),
       // so baselines, screenshots and the database always end up together.
       const storageRoot = resolveStorageRoot(config.storageDir);
@@ -317,32 +334,35 @@ program
       }
 
       // Record test run & snapshots in SQLite database for web review dashboard
-      try {
-        const db = getDb(path.join(storageRoot, 'data.sqlite'));
-        createTestRun({
-          id: runId,
-          commit_hash: gitInfo.commit_hash,
-          branch: gitInfo.branch,
-          status: overallStatus,
-          created_at: toSqliteTimestamp(createdAt)
-        }, db);
-
-        for (const r of results) {
-          createSnapshot({
-            run_id: runId,
-            route: r.route,
-            viewport: r.viewport,
-            baseline_path: r.baselinePath || null,
-            baseline_snapshot_path: r.baselineSnapshotPath || null,
-            baseline_sha256: r.baselineSha256 || null,
-            current_path: r.currentPath || r.filepath,
-            diff_path: r.diffPath || null,
-            mismatch_percentage: r.mismatchPercentage || 0,
-            status: r.status
+      if (database) {
+        try {
+          const { createTestRun, createSnapshot, getDb } = database;
+          const db = getDb(path.join(storageRoot, 'data.sqlite'));
+          createTestRun({
+            id: runId,
+            commit_hash: gitInfo.commit_hash,
+            branch: gitInfo.branch,
+            status: overallStatus,
+            created_at: toSqliteTimestamp(createdAt)
           }, db);
+
+          for (const r of results) {
+            createSnapshot({
+              run_id: runId,
+              route: r.route,
+              viewport: r.viewport,
+              baseline_path: r.baselinePath || null,
+              baseline_snapshot_path: r.baselineSnapshotPath || null,
+              baseline_sha256: r.baselineSha256 || null,
+              current_path: r.currentPath || r.filepath,
+              diff_path: r.diffPath || null,
+              mismatch_percentage: r.mismatchPercentage || 0,
+              status: r.status
+            }, db);
+          }
+        } catch (dbErr) {
+          log.warn(`  [WARN] Failed to record run in database: ${dbErr.message}`);
         }
-      } catch (dbErr) {
-        log.warn(`  [WARN] Failed to record run in database: ${dbErr.message}`);
       }
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
@@ -454,13 +474,17 @@ program
   .option('-r, --run-id <id>', 'Local id for the imported run (only when importing a single run)')
   .action(async (input, options) => {
     let db;
+    let closeDb;
     try {
       const storageRoot = resolveStorageRoot(readConfiguredStorageDir(options.config) || undefined);
       const source = detectImportSource(input);
-      db = getDb(path.join(storageRoot, 'data.sqlite'));
+      const dbModule = await loadDatabase();
+      const { importRuns } = await import('../server/importRuns.js');
+      closeDb = dbModule.closeDb;
+      db = dbModule.getDb(path.join(storageRoot, 'data.sqlite'));
       const { runs } = await importRuns(source, { storageRoot, db, runId: options.runId });
 
-      const dashboardPort = process.env.PORT || 4000; // the port `npm start` will use
+      const dashboardPort = process.env.PORT || 4000; // the port `visual-ci serve` uses by default
       const fresh = runs.filter((r) => !r.alreadyImported).length;
       const where = path.relative(process.cwd(), storageRoot) || '.';
       console.log(fresh === 0
@@ -474,14 +498,75 @@ program
         console.log(`    ${run.id}  ${run.status}, ${run.snapshots} snapshot${plural}${notes.length ? `  (${notes.join('; ')})` : ''}`);
         console.log(`      http://localhost:${dashboardPort}${run.url}`);
       }
-      console.log('\n  Open the dashboard with `npm start` to review them.\n');
+      // With the same -c, so the dashboard shows the storage the runs went into.
+      const serveArgs = options.config ? ` -c ${shellQuote(options.config)}` : '';
+      console.log(`\n  Open the dashboard with \`${cliCommand()} serve${serveArgs}\` to review them.\n`);
     } catch (err) {
       // Backstop: messages can quote names from the archive (importRuns already escapes them).
       console.error(`\n[ERROR] Import failed: ${sanitizeForDisplay(String(err?.message ?? err))}\n`);
       process.exitCode = EXIT.ERROR;
     } finally {
-      if (db) closeDb();
+      if (db) closeDb?.();
     }
+  });
+
+program
+  .command('serve')
+  .description('Start the web review dashboard (and its REST API)')
+  .option('-p, --port <n>', 'Port to listen on, 0 for any free port (default: $PORT, else 4000)')
+  .option('--host <host>', 'Interface to listen on (default: $VISUAL_CI_HOST, else 127.0.0.1; 0.0.0.0 exposes the dashboard, which has no login, on your network)')
+  .option('-c, --config <path>', 'Path to visual.config.json (only storageDir is used)')
+  .action(async (options) => {
+    try {
+      const { port, host } = resolveServeOptions(options);
+      // Same storage root as `test` and `import` with the same config. The dashboard
+      // reads it from VISUAL_STORAGE_DIR, which still wins when it is already set.
+      if (options.config) {
+        process.env.VISUAL_STORAGE_DIR = resolveStorageRoot(readConfiguredStorageDir(options.config) || undefined);
+      }
+      await loadDatabase(); // fail here, with the fix, rather than on the first request
+      const { startServer } = await import('../server/app.js');
+      const { closeDb } = await import('../server/db.js');
+      const server = startServer({ port, host });
+      // Installed before the URL is printed, so a signal right after it is handled too.
+      const stop = (signal) => {
+        console.log(`\n  ${signal} received: stopping the dashboard.`);
+        server.close(() => {
+          closeDb();
+          process.exit(EXIT.PASS);
+        });
+        server.closeAllConnections(); // keep-alive connections would hold close() open
+      };
+      process.once('SIGINT', stop);
+      process.once('SIGTERM', stop);
+      await new Promise((resolve, reject) => {
+        server.once('listening', resolve);
+        server.once('error', reject);
+      });
+      server.on('error', crash('Dashboard server error'));
+      if (!isLoopbackHost(host)) console.warn(`\n${exposedWarning(host)}\n`);
+    } catch (err) {
+      const reason = err?.code === 'EADDRINUSE' ? `port ${err.port} on ${err.address} is already in use`
+        : err?.code === 'EACCES' ? `no permission to listen on ${err.address}:${err.port}`
+          : String(err?.message ?? err);
+      console.error(`\n[ERROR] Could not start the dashboard: ${sanitizeMessage(reason)}\n`);
+      process.exit(EXIT.ERROR);
+    }
+  });
+
+program
+  .command('install-browsers')
+  .description("Download the Chromium build that this version of visual-ci's Playwright needs")
+  .option('--with-deps', 'Also install the system libraries Chromium needs (Linux; runs the package manager, with sudo when not root)')
+  .option('--dry-run', 'Only print what would be installed, and where')
+  .action(async (options) => {
+    const { exitCode, code, signal, error } = await installBrowsers({ withDeps: options.withDeps, dryRun: options.dryRun });
+    if (error) {
+      console.error(`\n[ERROR] Could not run the Playwright installer: ${sanitizeMessage(String(error?.message ?? error))}\n`);
+    } else if (exitCode !== EXIT.PASS) {
+      console.error(`\n[ERROR] The Playwright installer failed (${signal ? `signal ${signal}` : `exit code ${code}`}).\n`);
+    }
+    process.exit(exitCode);
   });
 
 // Fallback / default action

@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { mdCode, sanitizeForDisplay, truncate } from '../shared/text.js';
 import { readReport } from './actionReport.js';
+import { IMPORT_PACKAGE_SPEC } from '../shared/packageSpec.js';
 
 export { mdCode };
 
@@ -33,13 +34,8 @@ export const MAX_COMMENT_LENGTH = 60000;
 export const MAX_TABLE_ROWS = 50;
 /** A route or viewport longer than this (in code points) is shortened in the table. */
 export const MAX_CELL_LENGTH = 2000;
-/**
- * Where the import command in the comment gets visual-ci from. The npm name "visual-ci"
- * is not ours (and our package is not published yet), so a bare `npx visual-ci` would
- * run whatever is published under that name: this fetches this repository instead.
- * Switch it to "visual-ci@<version>" once the package is on npm.
- */
-export const IMPORT_PACKAGE_SPEC = 'github:abhishek-k-33/Visual_Regression_Testing';
+/** Where the import command in the comment gets visual-ci from (see src/shared/packageSpec.js). */
+export { IMPORT_PACKAGE_SPEC };
 export const MAX_ERROR_MESSAGE_LENGTH = 500;
 export const DEFAULT_BOT_LOGIN = 'github-actions[bot]';
 /** Every output the comment step sets (action.yml maps its outputs onto these). */

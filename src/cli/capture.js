@@ -1,13 +1,15 @@
 import fs from 'node:fs'; // import node file system
 import path from 'node:path';// import node path
-import { chromium, errors as playwrightErrors } from 'playwright';// chromium is the engine on which google chrome is based on. Our robot will directly bypass the
-// chrome or other browser and use the chromium engine instead which is a lot lighter and faster. 
+// Playwright (chromium: the engine Google Chrome is built on, driven headless) is loaded
+// in captureScreenshots, not here: it is most of the CLI's start-up time, and --help,
+// --version, serve and install-browsers never need it.
 
 export { getRouteSlug, getSnapshotFilename } from './naming.js';
 import { getSnapshotFilename } from './naming.js';
 import { CliError } from './errors.js';
 import { redactUrl, redactUrlsInText } from './display.js';
 import { sanitizeMessage } from './result.js';
+import { cliCommand } from './invocation.js';
 
 const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
 
@@ -23,11 +25,11 @@ export function toLaunchError(err) {
   const message = String(err?.message ?? err);
   if (message.includes("Executable doesn't exist")) {
     return new CliError('BROWSER_MISSING',
-      `Playwright's Chromium is not installed (${firstLine(err)}). Install it with: npx playwright install chromium`, { cause: err });
+      `Playwright's Chromium is not installed (${firstLine(err)}). Install it with: ${cliCommand()} install-browsers`, { cause: err });
   }
   if (message.includes('Host system is missing dependencies')) {
     return new CliError('BROWSER_MISSING',
-      'Chromium cannot start: the host system is missing libraries it needs. Install them with: npx playwright install --with-deps chromium', { cause: err });
+      `Chromium cannot start: the host system is missing libraries it needs. Install them with: ${cliCommand()} install-browsers --with-deps`, { cause: err });
   }
   return err;
 }
@@ -144,6 +146,7 @@ export async function captureScreenshots(config, options = {}) {
   fs.mkdirSync(targetDir, { recursive: true });
 
   const deterministicCss = buildDeterministicStyle();
+  const { chromium, errors: playwrightErrors } = await import('playwright');
   let browser;
   try {
     browser = await chromium.launch({ headless: true });

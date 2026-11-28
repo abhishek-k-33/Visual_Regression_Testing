@@ -15,6 +15,7 @@ import { importRuns, IMPORT_LIMITS, STALE_STAGING_MS, sanitizeForDisplay } from 
 import { runDetailModel, hashCacheInfo } from '../src/server/viewModels.js';
 import { toSqliteTimestamp } from '../src/cli/manifest.js';
 import { writeZip, folderEntries } from './helpers/zip.js';
+import { cliCommand } from '../src/cli/invocation.js';
 
 // `visual-ci import`: a CI run's folder (or the zipped artifact) recreated in a local
 // storage root. The CI run is produced once by the real CLI against a local page.
@@ -907,6 +908,10 @@ describe('visual-ci import (CLI)', () => {
     expect(first.out).toContain('Imported 1 run into store');
     expect(first.out).toContain('ci_diff  FAILED, 3 snapshots');
     expect(first.out).toContain('http://localhost:4000/runs/ci_diff');
+    // How to open the dashboard, as this copy of visual-ci runs (here: node <repo>/src/cli/index.js),
+    // not this repository's `npm start`, which users of the package don't have.
+    expect(first.out).toContain(`Open the dashboard with \`${cliCommand({ cwd })} serve\` to review them.`);
+    expect(first.out).not.toContain('npm start');
     expect(fs.existsSync(path.join(storage, 'runs', 'ci_diff', 'index-desktop.png'))).toBe(true);
 
     const again = await runCli(['import', 'visual-regression-diffs.zip'], { cwd, env: { VISUAL_STORAGE_DIR: storage } });
@@ -924,12 +929,21 @@ describe('visual-ci import (CLI)', () => {
     const { code, out } = await runCli(['import', ciRunDir, '-c', 'review.config.json'], { cwd });
     expect(code, out).toBe(0);
     expect(out).toContain('Imported 1 run into review-storage');
+    // The serve hint keeps -c, so the dashboard opens the same storage.
+    expect(out).toContain(`Open the dashboard with \`${cliCommand({ cwd })} serve -c review.config.json\` to review them.`);
     const db = new Database(path.join(cwd, 'review-storage', 'data.sqlite'), { readonly: true });
     try {
       expect(db.prepare('SELECT id, imported_at IS NOT NULL AS imported FROM test_runs').all()).toEqual([{ id: 'ci_diff', imported: 1 }]);
     } finally {
       db.close();
     }
+  }, 30000);
+
+  it('quotes a -c path with spaces in the serve hint', async () => {
+    fs.writeFileSync(path.join(cwd, 'my review.json'), '{ "storageDir": "spaced-storage" }');
+    const { code, out } = await runCli(['import', ciRunDir, '-c', 'my review.json'], { cwd });
+    expect(code, out).toBe(0);
+    expect(out).toContain(`\`${cliCommand({ cwd })} serve -c 'my review.json'\``);
   }, 30000);
 
   it('never prints raw control characters from a malicious archive', async () => {

@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { mdCode } from '../shared/text.js';
+import { cliCommand as defaultCliCommand } from './invocation.js';
+
+/** The README section on creating baselines (same Docker image as CI). */
+export const BASELINES_DOCS_URL = 'https://github.com/abhishek-k-33/Visual_Regression_Testing#baselines-in-your-repo';
 
 /**
  * Format a status string with an emoji badge for Markdown display.
@@ -35,6 +39,8 @@ export function formatStatusBadge(status) {
  * @param {number} options.failedCount
  * @param {number} options.newBaselineCount
  * @param {Array<Object>} options.results
+ * @param {boolean} [options.githubActions] - Running in GitHub Actions (default: GITHUB_ACTIONS=true)
+ * @param {string} [options.cliCommand] - How to run visual-ci here (default: cliCommand())
  * @returns {string}
  */
 export function generateSummaryMarkdown(options) {
@@ -46,7 +52,8 @@ export function generateSummaryMarkdown(options) {
     passedCount = 0,
     failedCount = 0,
     newBaselineCount = 0,
-    results = []
+    results = [],
+    githubActions = process.env.GITHUB_ACTIONS === 'true'
   } = options;
 
   const totalSnapshots = results.length;
@@ -108,7 +115,14 @@ export function generateSummaryMarkdown(options) {
     lines.push('> ⚠️ **Action Required:** Visual differences were detected.');
     lines.push('> - Review diff screenshots uploaded in the **`visual-regression-diffs`** workflow artifact.');
     lines.push('> - Or inspect interactively on the local dashboard: `http://localhost:4000/runs/' + runId + '`.');
-    lines.push('> - If changes are intended, update baselines locally using: `npm run test:visual -- --update-baselines` and commit.');
+    if (githubActions) {
+      // Most readers don't have visual-ci installed, and baselines must come from the same
+      // Docker image CI uses: point at the action's input, never at a bare `npx visual-ci`.
+      lines.push(`> - If changes are intended, create new baselines with the action's \`update-baselines: true\` input (they are rendered in the same Docker image as this check) and commit them: see [Baselines in your repo](${BASELINES_DOCS_URL}).`);
+    } else {
+      const command = `${options.cliCommand ?? defaultCliCommand()} test --update-baselines`;
+      lines.push(`> - If changes are intended, update the baselines with ${mdCode(command, { table: false })} and commit them.`);
+    }
     lines.push('');
   } else {
     lines.push('> ✨ **All snapshots passed!** No unexpected visual regressions detected.');
