@@ -18,32 +18,12 @@ import { toDisplayPath } from './display.js';
 import { cliCommand } from './invocation.js';
 import { resolveServeOptions } from './serve.js';
 import { installBrowsers } from './installBrowsers.js';
+import { loadDatabase, DatabaseDriverError } from './database.js';
 
 // The database modules load better-sqlite3 (a native module) and the import code loads
-// yauzl, so they are imported only by the commands that need them: capture, serve
-// --help, install-browsers, --help and --version keep working if better-sqlite3 is
-// broken (e.g. its native build failed).
-
-/**
- * Imports a module that needs better-sqlite3, turning a failure to load that driver
- * into an error that says what is wrong and how to fix it.
- *
- * @template T
- * @param {() => Promise<T>} load - e.g. () => import('../server/db.js')
- * @returns {Promise<T>}
- */
-async function importNeedingDatabase(load) {
-  try {
-    return await load();
-  } catch (err) {
-    const text = `${err?.message ?? err}\n${err?.stack ?? ''}`;
-    if (!/better[-_]sqlite3/i.test(text)) throw err;
-    const firstLine = String(err?.message ?? err).split('\n')[0];
-    throw new CliError('INTERNAL',
-      `Could not load better-sqlite3, the SQLite driver this command needs for the run database (${firstLine}). ` +
-      'Reinstall the dependencies (or run: npm rebuild better-sqlite3) with Node.js 22 or newer.', { cause: err });
-  }
-}
+// yauzl, so they are imported only by the commands that need them (see loadDatabase):
+// capture, install-browsers, --help and --version keep working if better-sqlite3 is
+// broken, and test records its result without the database.
 
 /**
  * The --json result still owed if the command ends in an error or a crash: set once
@@ -213,8 +193,6 @@ program
       if (jsonTarget !== undefined && jsonTarget !== STDOUT_TARGET) {
         fs.rmSync(path.resolve(process.cwd(), jsonTarget), { force: true });
       }
-      // Before capturing: a run that cannot be recorded should fail fast, not after the screenshots.
-      const { createTestRun, createSnapshot, getDb } = await importNeedingDatabase(() => import('../server/db.js'));
 
       const overrides = {};
       if (options.baseUrl) {
@@ -222,6 +200,16 @@ program
       }
 
       const config = loadConfig(options.config, overrides);
+      // The database only feeds the dashboard: run.json and the --json result are the
+      // run's record (CI never needs the database). Without a working driver, say so once
+      // and carry on.
+      let database = null;
+      try {
+        database = await loadDatabase();
+      } catch (dbErr) {
+        if (!(dbErr instanceof DatabaseDriverError)) throw dbErr;
+        log.warn(`  [WARN] This run won't appear in the dashboard (run.json and any --json result are still written): ${sanitizeMessage(dbErr.message)}\n`);
+      }
       // Same root the dashboard uses (VISUAL_STORAGE_DIR > storageDir > ./storage),
       // so baselines, screenshots and the database always end up together.
       const storageRoot = resolveStorageRoot(config.storageDir);
@@ -346,32 +334,35 @@ program
       }
 
       // Record test run & snapshots in SQLite database for web review dashboard
-      try {
-        const db = getDb(path.join(storageRoot, 'data.sqlite'));
-        createTestRun({
-          id: runId,
-          commit_hash: gitInfo.commit_hash,
-          branch: gitInfo.branch,
-          status: overallStatus,
-          created_at: toSqliteTimestamp(createdAt)
-        }, db);
-
-        for (const r of results) {
-          createSnapshot({
-            run_id: runId,
-            route: r.route,
-            viewport: r.viewport,
-            baseline_path: r.baselinePath || null,
-            baseline_snapshot_path: r.baselineSnapshotPath || null,
-            baseline_sha256: r.baselineSha256 || null,
-            current_path: r.currentPath || r.filepath,
-            diff_path: r.diffPath || null,
-            mismatch_percentage: r.mismatchPercentage || 0,
-            status: r.status
+      if (database) {
+        try {
+          const { createTestRun, createSnapshot, getDb } = database;
+          const db = getDb(path.join(storageRoot, 'data.sqlite'));
+          createTestRun({
+            id: runId,
+            commit_hash: gitInfo.commit_hash,
+            branch: gitInfo.branch,
+            status: overallStatus,
+            created_at: toSqliteTimestamp(createdAt)
           }, db);
+
+          for (const r of results) {
+            createSnapshot({
+              run_id: runId,
+              route: r.route,
+              viewport: r.viewport,
+              baseline_path: r.baselinePath || null,
+              baseline_snapshot_path: r.baselineSnapshotPath || null,
+              baseline_sha256: r.baselineSha256 || null,
+              current_path: r.currentPath || r.filepath,
+              diff_path: r.diffPath || null,
+              mismatch_percentage: r.mismatchPercentage || 0,
+              status: r.status
+            }, db);
+          }
+        } catch (dbErr) {
+          log.warn(`  [WARN] Failed to record run in database: ${dbErr.message}`);
         }
-      } catch (dbErr) {
-        log.warn(`  [WARN] Failed to record run in database: ${dbErr.message}`);
       }
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(2);
@@ -487,8 +478,8 @@ program
     try {
       const storageRoot = resolveStorageRoot(readConfiguredStorageDir(options.config) || undefined);
       const source = detectImportSource(input);
-      const dbModule = await importNeedingDatabase(() => import('../server/db.js'));
-      const { importRuns } = await importNeedingDatabase(() => import('../server/importRuns.js'));
+      const dbModule = await loadDatabase();
+      const { importRuns } = await import('../server/importRuns.js');
       closeDb = dbModule.closeDb;
       db = dbModule.getDb(path.join(storageRoot, 'data.sqlite'));
       const { runs } = await importRuns(source, { storageRoot, db, runId: options.runId });
@@ -531,7 +522,8 @@ program
       if (options.config) {
         process.env.VISUAL_STORAGE_DIR = resolveStorageRoot(readConfiguredStorageDir(options.config) || undefined);
       }
-      const { startServer } = await importNeedingDatabase(() => import('../server/app.js'));
+      await loadDatabase(); // fail here, with the fix, rather than on the first request
+      const { startServer } = await import('../server/app.js');
       const { closeDb } = await import('../server/db.js');
       const server = startServer({ port, host });
       // Installed before the URL is printed, so a signal right after it is handled too.
