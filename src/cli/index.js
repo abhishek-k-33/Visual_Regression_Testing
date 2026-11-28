@@ -16,7 +16,7 @@ import { jsonTargetConflict, jsonTargetShapeProblem } from './jsonTarget.js';
 import { createLogger } from './logger.js';
 import { toDisplayPath } from './display.js';
 import { cliCommand } from './invocation.js';
-import { resolveServeOptions } from './serve.js';
+import { resolveServeOptions, isLoopbackHost, exposedWarning } from './serve.js';
 import { installBrowsers } from './installBrowsers.js';
 import { loadDatabase, DatabaseDriverError } from './database.js';
 
@@ -512,7 +512,7 @@ program
   .command('serve')
   .description('Start the web review dashboard (and its REST API)')
   .option('-p, --port <n>', 'Port to listen on, 0 for any free port (default: $PORT, else 4000)')
-  .option('--host <host>', 'Interface to listen on (default: $HOST, else 127.0.0.1; 0.0.0.0 exposes the dashboard, which has no login, on your network)')
+  .option('--host <host>', 'Interface to listen on (default: $VISUAL_CI_HOST, else 127.0.0.1; 0.0.0.0 exposes the dashboard, which has no login, on your network)')
   .option('-c, --config <path>', 'Path to visual.config.json (only storageDir is used)')
   .action(async (options) => {
     try {
@@ -542,6 +542,7 @@ program
         server.once('error', reject);
       });
       server.on('error', crash('Dashboard server error'));
+      if (!isLoopbackHost(host)) console.warn(`\n${exposedWarning(host)}\n`);
     } catch (err) {
       const reason = err?.code === 'EADDRINUSE' ? `port ${err.port} on ${err.address} is already in use`
         : err?.code === 'EACCES' ? `no permission to listen on ${err.address}:${err.port}`

@@ -81,7 +81,7 @@ Visual Regression Testing Project/
 ├── src/
 │   ├── cli/                       # CLI commands and screenshot engine
 │   │   ├── index.js               # CLI entry point (`visual-ci capture`, `test`, `import`, `serve`, `install-browsers`)
-│   │   ├── serve.js               # `visual-ci serve` port/host options (flags > PORT/HOST > 4000/127.0.0.1)
+│   │   ├── serve.js               # `visual-ci serve` port/host options (flags > PORT/VISUAL_CI_HOST > 4000/127.0.0.1)
 │   │   ├── installBrowsers.js     # `visual-ci install-browsers`: runs our own Playwright's `install chromium`
 │   │   ├── invocation.js          # How to run visual-ci again, for hints (never a bare `npx visual-ci` that would hit npm)
 │   │   ├── capture.js             # Playwright multi-viewport capture engine
@@ -291,7 +291,8 @@ The app reads these from the environment (it does not load a `.env` file):
 | Variable | Default | Used by | Description |
 | :--- | :--- | :--- | :--- |
 | `PORT` | `4000` | Dashboard | Port to listen on. |
-| `HOST` | `127.0.0.1` | Dashboard | Interface to bind; `0.0.0.0` exposes it on your network (no authentication). |
+| `HOST` | `127.0.0.1` | Dashboard (`npm start`, `node src/server/app.js`, Docker) | Interface to bind; `0.0.0.0` exposes it on your network (no authentication). `visual-ci serve` ignores it (tcsh and some other shells set `HOST` to the machine's name). |
+| `VISUAL_CI_HOST` | `127.0.0.1` | `visual-ci serve` | Interface to bind when `--host` is not given. |
 | `ALLOWED_HOSTS` | *(none)* | Dashboard | Comma-separated hostnames allowed in the `Host` header besides `localhost` and IP addresses. |
 | `VISUAL_STORAGE_DIR` | *(unset)* | CLI & dashboard | Overrides `storageDir` for both (e.g. to point the dashboard at a config passed with `--config`). |
 | `VISUAL_IMPORT_MAX_UPLOAD_BYTES` | `209715200` (200 MB) | Dashboard | Largest artifact zip the dashboard accepts for import (`POST /api/imports`). The CLI import has no upload cap. |
@@ -415,14 +416,14 @@ npx visual-ci serve            # where visual-ci is installed (from a checkout: 
 visual-ci serve [options]
 
   -p, --port <n>         Port to listen on, 0 for any free port (default: $PORT, else 4000)
-  --host <host>          Interface to listen on (default: $HOST, else 127.0.0.1)
+  --host <host>          Interface to listen on (default: $VISUAL_CI_HOST, else 127.0.0.1)
   -c, --config <path>    Config to read storageDir from (only storageDir is used), so the dashboard
                          shows the same storage as `test -c` / `import -c`; VISUAL_STORAGE_DIR still wins
 ```
 
-It prints the URL once it is listening; **Ctrl+C** stops it cleanly (exit `0`). An invalid port, a port already in use or a missing `-c` file exits with `2`. `npm start` and `node src/server/app.js` still start the same server (with `PORT` and `HOST` from the environment).
+It prints the URL once it is listening; **Ctrl+C** stops it cleanly (exit `0`). An invalid port, a port already in use or a missing `-c` file exits with `2`. `npm start` and `node src/server/app.js` still start the same server (with `PORT` and `HOST` from the environment). `visual-ci serve` reads `VISUAL_CI_HOST`, never the plain `HOST`: some shells (tcsh, for one) set `HOST` to the machine's name, which would quietly put the dashboard on the network. It warns whenever it listens on anything but loopback (`localhost`, `127.x.x.x`, `::1`).
 
-The server listens on `127.0.0.1` only. To reach it from other machines, start it with `--host 0.0.0.0` (or `HOST=0.0.0.0 npm start`). The dashboard has no authentication, so only do this on a trusted network. If you then open it through a hostname rather than an IP address, list that name in `ALLOWED_HOSTS` (see below).
+The server listens on `127.0.0.1` only. To reach it from other machines, start it with `--host 0.0.0.0` (or `HOST=0.0.0.0 npm start` from a checkout). The dashboard has no authentication, so only do this on a trusted network. If you then open it through a hostname rather than an IP address, list that name in `ALLOWED_HOSTS` (see below).
 
 #### Install the browser (`visual-ci install-browsers`)
 

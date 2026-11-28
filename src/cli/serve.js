@@ -1,3 +1,4 @@
+import net from 'node:net';
 import { CliError } from './errors.js';
 
 export const DEFAULT_PORT = 4000;
@@ -19,8 +20,10 @@ export function parsePort(value, source) {
 }
 
 /**
- * Port and host for `visual-ci serve`: the flags, else PORT / HOST from the
- * environment (as `node src/server/app.js` uses them), else 4000 and 127.0.0.1.
+ * Port and host for `visual-ci serve`: the flags, else PORT / VISUAL_CI_HOST from the
+ * environment, else 4000 and 127.0.0.1. Not the plain HOST variable that
+ * `node src/server/app.js` (npm start, Docker) uses: tcsh, among others, sets HOST to
+ * the machine's name, which would quietly put the dashboard on the network.
  *
  * @param {{ port?: string, host?: string }} options - Parsed flags
  * @param {NodeJS.ProcessEnv} [env=process.env]
@@ -35,8 +38,27 @@ export function resolveServeOptions(options, env = process.env) {
   if (options.host !== undefined) {
     host = String(options.host).trim();
     if (!host) throw new CliError('INVALID_ARGUMENT', '--host cannot be empty.');
-  } else if (env.HOST) {
-    host = env.HOST;
+  } else if (env.VISUAL_CI_HOST && env.VISUAL_CI_HOST.trim()) {
+    host = env.VISUAL_CI_HOST.trim();
   }
   return { port, host };
+}
+
+/**
+ * True when only this computer can connect: localhost, 127.0.0.0/8 or ::1. Anything
+ * else (0.0.0.0, ::, a LAN address, a host name) may be reachable from the network.
+ *
+ * @param {string} host
+ * @returns {boolean}
+ */
+export function isLoopbackHost(host) {
+  const h = String(host).trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '::1') return true;
+  return net.isIPv4(h) && h.startsWith('127.');
+}
+
+/** The warning `visual-ci serve` prints when it listens on more than loopback. */
+export function exposedWarning(host) {
+  return `[WARN] Listening on ${host}, which other computers may be able to reach. The dashboard has no login: ` +
+    'anyone who can reach it can import runs and approve or reject baselines. Only do this on a trusted network.';
 }

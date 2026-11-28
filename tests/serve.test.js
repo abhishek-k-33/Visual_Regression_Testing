@@ -6,13 +6,13 @@ import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { startServer, dashboardUrl } from '../src/server/app.js';
 import { initDb, closeDb, createTestRun } from '../src/server/db.js';
-import { parsePort, resolveServeOptions } from '../src/cli/serve.js';
+import { parsePort, resolveServeOptions, isLoopbackHost } from '../src/cli/serve.js';
 
 const CLI = path.resolve('src/cli/index.js');
 
 function cleanEnv(extra = {}) {
   const env = { ...process.env };
-  for (const key of ['CI', 'GITHUB_STEP_SUMMARY', 'VISUAL_STORAGE_DIR', 'PORT', 'HOST']) delete env[key];
+  for (const key of ['CI', 'GITHUB_STEP_SUMMARY', 'VISUAL_STORAGE_DIR', 'PORT', 'HOST', 'VISUAL_CI_HOST']) delete env[key];
   return { ...env, ...extra };
 }
 
@@ -73,12 +73,22 @@ describe('parsePort / resolveServeOptions', () => {
     expect(() => parsePort('x', 'the PORT environment variable')).toThrow('Invalid port "x" (from the PORT environment variable)');
   });
 
-  it('flags win over PORT / HOST, which win over 4000 and 127.0.0.1', () => {
+  it('flags win over PORT / VISUAL_CI_HOST, which win over 4000 and 127.0.0.1', () => {
     expect(resolveServeOptions({}, {})).toEqual({ port: 4000, host: '127.0.0.1' });
-    expect(resolveServeOptions({}, { PORT: '4100', HOST: '0.0.0.0' })).toEqual({ port: 4100, host: '0.0.0.0' });
-    expect(resolveServeOptions({ port: '4200', host: '::1' }, { PORT: '4100', HOST: '0.0.0.0' })).toEqual({ port: 4200, host: '::1' });
-    expect(resolveServeOptions({}, { PORT: '', HOST: '' })).toEqual({ port: 4000, host: '127.0.0.1' }); // empty = unset, as in app.js
+    expect(resolveServeOptions({}, { PORT: '4100', VISUAL_CI_HOST: '0.0.0.0' })).toEqual({ port: 4100, host: '0.0.0.0' });
+    expect(resolveServeOptions({ port: '4200', host: '::1' }, { PORT: '4100', VISUAL_CI_HOST: '0.0.0.0' })).toEqual({ port: 4200, host: '::1' });
+    expect(resolveServeOptions({}, { PORT: '', VISUAL_CI_HOST: ' ' })).toEqual({ port: 4000, host: '127.0.0.1' }); // empty = unset
     expect(() => resolveServeOptions({ host: ' ' }, {})).toThrow('--host cannot be empty');
+  });
+
+  it('ignores the plain HOST variable (tcsh sets it to the machine name), which only app.js / npm start / Docker read', () => {
+    expect(resolveServeOptions({}, { HOST: '0.0.0.0' })).toEqual({ port: 4000, host: '127.0.0.1' });
+    expect(resolveServeOptions({}, { HOST: 'my-laptop.local', VISUAL_CI_HOST: '127.0.0.2' }).host).toBe('127.0.0.2');
+  });
+
+  it('isLoopbackHost: localhost, 127.0.0.0/8 and ::1 only', () => {
+    for (const host of ['localhost', 'LOCALHOST', '127.0.0.1', '127.1.2.3', '::1', '[::1]']) expect(isLoopbackHost(host), host).toBe(true);
+    for (const host of ['0.0.0.0', '::', '192.168.1.20', '10.0.0.1', 'fd00::1', 'my-laptop.local', '128.0.0.1']) expect(isLoopbackHost(host), host).toBe(false);
   });
 });
 
@@ -192,6 +202,27 @@ describe('visual-ci serve', () => {
     const serve = startServe(['--port', '0', '--host', '127.0.0.1'], { cwd: work });
     await serve.ready;
     expect((await serve.stop('SIGTERM')).code).toBe(0);
+  }, 30000);
+
+  it('HOST from the environment is ignored (loopback, no warning); VISUAL_CI_HOST is used', async () => {
+    const withHost = startServe(['-p', '0'], { cwd: work, env: { HOST: '0.0.0.0' } });
+    expect((await withHost.ready).host).toBe('127.0.0.1');
+    const first = await withHost.stop();
+    expect(first.out).not.toContain('[WARN]');
+
+    const withOurs = startServe(['-p', '0'], { cwd: work, env: { VISUAL_CI_HOST: '127.0.0.2' } });
+    const { host, port } = await withOurs.ready;
+    expect(host).toBe('127.0.0.2'); // still loopback: no warning
+    expect((await fetch(`http://127.0.0.2:${port}/`)).status).toBe(200);
+    expect((await withOurs.stop()).out).not.toContain('[WARN]');
+  }, 30000);
+
+  it('warns when the dashboard listens beyond loopback (it has no login)', async () => {
+    const serve = startServe(['-p', '0', '--host', '0.0.0.0'], { cwd: work });
+    await serve.ready;
+    await new Promise((resolve) => setTimeout(resolve, 200)); // the warning follows the URL
+    const { out } = await serve.stop();
+    expect(out).toContain('[WARN] Listening on 0.0.0.0, which other computers may be able to reach. The dashboard has no login');
   }, 30000);
 
   it('uses PORT from the environment when -p is not given', async () => {
