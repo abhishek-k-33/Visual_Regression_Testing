@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { ALLOWED, packageProblems } from '../scripts/check-package.js';
 
 // What `npm publish` would ship. `npm pack --dry-run --json` lists the files without
 // writing a tarball; it runs once for this file, with a throwaway npm cache.
@@ -42,7 +43,7 @@ describe('npm package contents (npm pack --dry-run)', () => {
       .map((f) => path.join(dir, f).split(path.sep).join('/'));
     const expected = [
       ...listed('src/server/views', '.ejs'),
-      ...listed('src/server/public'),
+      ...listed('src/server/public').filter((f) => !f.endsWith('.gitkeep')), // placeholders, not needed
       ...listed('src/ci', '.js')
     ];
     expect(expected.length).toBeGreaterThan(15);
@@ -96,7 +97,9 @@ describe('package.json for npm', () => {
   it('name, bin and the files whitelist', () => {
     expect(pkg.name).toBe('visual-ci');
     expect(pkg.bin).toEqual({ 'visual-ci': './src/cli/index.js' });
-    expect(pkg.files).toEqual(['src/', 'README.md', 'LICENSE']);
+    // An extension allowlist: "src/" would also ship any untracked file under src/ (.env, databases...).
+    expect(pkg.files).toEqual(['src/**/*.js', 'src/**/*.ejs', 'src/**/*.css', '!src/**/*.test.js', 'README.md', 'LICENSE']);
+    expect(pkg.scripts.prepublishOnly).toBe('node scripts/check-package.js');
     expect(fs.readFileSync(pkg.bin['visual-ci'], 'utf8').startsWith('#!/usr/bin/env node\n')).toBe(true);
   });
 
@@ -136,5 +139,91 @@ describe('package.json for npm', () => {
     const checked = ['README.md', 'Dockerfile', 'docker-compose.yml', 'action.yml',
       ...fs.readdirSync('.github/workflows').map((f) => `.github/workflows/${f}`)];
     for (const file of checked) expect(fs.readFileSync(file, 'utf8'), file).not.toContain('visual-regression-tool');
+  });
+});
+
+// Stray files a developer may have under src/ without git knowing: none may be published.
+const STRAYS = {
+  'src/server/.env': 'SECRET=1',
+  'src/cli/.env.local': 'TOKEN=1',
+  'src/data.sqlite': 'db',
+  'src/data.sqlite-wal': 'wal',
+  'src/.vscode/settings.json': '{}',
+  'src/cli/index.js~': 'backup',
+  'src/coverage/lcov.info': 'TN:',
+  'src/coverage/index.html': '<html></html>',
+  'src/cli/capture.test.js': 'test',
+  'src/server/key.pem': 'key',
+  'src/server/.npmrc': '//registry.npmjs.org/:_authToken=x',
+  'src/notes.md': '# notes'
+};
+
+function packageCopy(files = pkg.files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vrt-package-copy-'));
+  fs.cpSync('src', path.join(dir, 'src'), { recursive: true });
+  for (const f of ['README.md', 'LICENSE']) fs.copyFileSync(f, path.join(dir, f));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ ...pkg, files }, null, 2));
+  for (const [file, text] of Object.entries(STRAYS)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  return dir;
+}
+
+function exec(cmd, args, cwd) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { cwd, env: { ...process.env, npm_config_cache: cache, npm_config_update_notifier: 'false' }, maxBuffer: 16 * 1024 * 1024 },
+      (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, out: stdout + stderr }));
+  });
+}
+
+const CHECK = path.resolve('scripts/check-package.js');
+
+describe('stray files under src/ are never published', () => {
+  it('the files allowlist leaves them all out (the same files as the real package)', async () => {
+    const dir = packageCopy();
+    try {
+      const { code, stdout, out } = await exec('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], dir);
+      expect(code, out).toBe(0);
+      const copyFiles = JSON.parse(stdout)[0].files.map((f) => f.path).sort();
+      for (const stray of Object.keys(STRAYS)) expect(copyFiles, stray).not.toContain(stray);
+      expect(copyFiles).toEqual([...files].sort());
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  it('prepublishOnly (scripts/check-package.js) passes for the real package', async () => {
+    const { code, out } = await exec(process.execPath, [CHECK], process.cwd());
+    expect(code, out).toBe(0);
+    expect(out).toContain(`Package contents OK: ${files.size} files in visual-ci@${pkg.version}.`);
+  }, 60000);
+
+  it('and refuses to publish when "files" lets them in again (e.g. back to "src/")', async () => {
+    const dir = packageCopy(['src/', 'README.md', 'LICENSE']);
+    try {
+      const { code, out } = await exec(process.execPath, [CHECK, dir], process.cwd());
+      expect(code).toBe(1);
+      expect(out).toContain('Not publishing visual-ci@');
+      for (const stray of ['src/server/.env', 'src/cli/.env.local', 'src/data.sqlite', 'src/data.sqlite-wal', 'src/server/key.pem',
+        'src/cli/index.js~', 'src/coverage/lcov.info', 'src/cli/capture.test.js', 'src/notes.md']) {
+        expect(out, stray).toContain(`  - ${stray}: `);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  it('packageProblems: secrets and databases anywhere, anything outside the allowlist, test files, a missing bin', () => {
+    expect(packageProblems(['package.json', 'README.md', 'LICENSE', 'src/cli/index.js', 'src/server/views/index.ejs', 'src/server/public/css/styles.css'],
+      { bins: ['./src/cli/index.js'] })).toEqual([]);
+    expect(packageProblems(['src/cli/.env.js'])).toEqual(['src/cli/.env.js: looks like an environment file (.env*)']);
+    expect(packageProblems(['.npmrc'])[0]).toMatch(/npm settings/);
+    expect(packageProblems(['src/x.sqlite3'])[0]).toMatch(/a database/);
+    expect(packageProblems(['src/id_ed25519.js'])[0]).toMatch(/SSH key/);
+    expect(packageProblems(['src/a.test.js'])[0]).toMatch(/a test file/);
+    expect(packageProblems(['src/logo.png', 'docs/x.js', 'index.js'])).toHaveLength(3);
+    expect(packageProblems(['package.json'], { bins: ['./src/cli/index.js'] })).toEqual(['src/cli/index.js: the bin target is not in the package']);
+    expect(ALLOWED.some((re) => re.test('src/cli/index.js'))).toBe(true);
   });
 });

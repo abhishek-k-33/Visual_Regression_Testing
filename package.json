@@ -33,7 +33,10 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "src/",
+    "src/**/*.js",
+    "src/**/*.ejs",
+    "src/**/*.css",
+    "!src/**/*.test.js",
     "README.md",
     "LICENSE"
   ],
@@ -52,7 +55,9 @@
     "docker:dashboard": "docker compose up dashboard",
     "docker:test": "docker compose run --rm runner",
     "docker:update-baselines": "docker compose run --rm runner node src/cli/index.js test --update-baselines",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check:package": "node scripts/check-package.js",
+    "prepublishOnly": "node scripts/check-package.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
