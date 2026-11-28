@@ -1,7 +1,8 @@
 import fs from 'node:fs'; // import node file system
 import path from 'node:path';// import node path
-import { chromium, errors as playwrightErrors } from 'playwright';// chromium is the engine on which google chrome is based on. Our robot will directly bypass the
-// chrome or other browser and use the chromium engine instead which is a lot lighter and faster. 
+// Playwright (chromium: the engine Google Chrome is built on, driven headless) is loaded
+// in captureScreenshots, not here: it is most of the CLI's start-up time, and --help,
+// --version, serve and install-browsers never need it.
 
 export { getRouteSlug, getSnapshotFilename } from './naming.js';
 import { getSnapshotFilename } from './naming.js';
@@ -145,6 +146,7 @@ export async function captureScreenshots(config, options = {}) {
   fs.mkdirSync(targetDir, { recursive: true });
 
   const deterministicCss = buildDeterministicStyle();
+  const { chromium, errors: playwrightErrors } = await import('playwright');
   let browser;
   try {
     browser = await chromium.launch({ headless: true });

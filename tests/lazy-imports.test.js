@@ -142,3 +142,45 @@ describe('commands that never need the database', () => {
     expect(out).toContain('Install location:');
   }, 30000);
 });
+
+// Playwright is most of the CLI's start-up time, so only capture/test load it.
+describe('commands that never need Playwright', () => {
+  it('--version, --help, serve and install-browsers work with playwright unloadable; capture says why it cannot run', async () => {
+    const version = await run(['--version'], { modes: 'playwright' });
+    expect(version.code, version.out).toBe(0);
+    expect(version.stdout.trim()).toBe(getToolVersion());
+    for (const command of ['capture', 'test', 'serve', 'install-browsers']) {
+      const { code, out } = await run([command, '--help'], { modes: 'playwright' });
+      expect(code, `${command}: ${out}`).toBe(0);
+    }
+    // install-browsers finds Playwright's CLI through its package.json, without importing it.
+    const install = await run(['install-browsers', '--dry-run'], { modes: 'playwright' });
+    expect(install.code, install.out).toBe(0);
+
+    const capture = await run(['capture', '-r', 'no_playwright'], { modes: 'playwright' });
+    expect(capture.code).toBe(2);
+    expect(capture.out).toContain("Cannot find package 'playwright'");
+  }, 60000);
+
+  it('serve starts and answers without Playwright', async () => {
+    const { spawn } = await import('node:child_process');
+    const env = { ...process.env, VRT_BREAK: 'playwright', VISUAL_STORAGE_DIR: path.join(work, 'pw-storage') };
+    for (const key of ['PORT', 'HOST', 'VISUAL_CI_HOST']) delete env[key];
+    const child = spawn(process.execPath, ['--import', BREAK, CLI, 'serve', '-p', '0'], { cwd: work, env });
+    let out = '';
+    const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+    const port = await new Promise((resolve, reject) => {
+      const onData = (chunk) => {
+        out += chunk;
+        const m = out.match(/\(listening on .+:(\d+)\)/);
+        if (m) resolve(Number(m[1]));
+      };
+      child.stdout.on('data', onData);
+      child.stderr.on('data', onData);
+      exited.then((code) => reject(new Error(`exited ${code}: ${out}`)));
+    });
+    expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200);
+    child.kill('SIGINT');
+    expect(await exited).toBe(0);
+  }, 30000);
+});
