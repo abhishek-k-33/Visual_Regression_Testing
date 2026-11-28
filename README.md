@@ -62,6 +62,7 @@ An open-source, self-hosted visual regression testing engine and interactive rev
 Visual Regression Testing Project/
 ├── package.json                   # The visual-ci npm package: bin, files allowlist (.js/.ejs/.css under src/), engines, scripts
 ├── LICENSE                        # MIT
+├── RELEASING.md                   # Release checklist: npm (trusted publishing), the GHCR image, the GitHub release (not in the npm package)
 ├── visual.config.json             # Visual regression test specifications
 ├── Dockerfile                     # Standardized Playwright + Ubuntu font container
 ├── docker-compose.yml             # Orchestration for dashboard & test runner
@@ -71,6 +72,7 @@ Visual Regression Testing Project/
 │   └── workflows/
 │       ├── visual-ci.yml          # GitHub Actions visual regression pipeline
 │       ├── action-selftest.yml    # Proves the action's failure paths on a real runner (diff artifact imports; error uploads nothing)
+│       ├── release.yml            # On a v* tag: tests, npm publish (trusted publishing), GHCR image, GitHub release, v0/v1 tag
 │       └── pages.yml              # Builds the static demo and deploys it to GitHub Pages
 ├── docs/                          # Detailed engineering milestone records
 │   ├── PHASE_1_EXECUTION.md       # Foundation & Playwright Capture Engine
@@ -83,7 +85,7 @@ Visual Regression Testing Project/
 │   │   ├── index.js               # CLI entry point (`visual-ci capture`, `test`, `import`, `serve`, `install-browsers`)
 │   │   ├── serve.js               # `visual-ci serve` port/host options (flags > PORT/VISUAL_CI_HOST > 4000/127.0.0.1)
 │   │   ├── installBrowsers.js     # `visual-ci install-browsers`: runs our own Playwright's `install chromium`
-│   │   ├── invocation.js          # How to run visual-ci again, for hints (never a bare `npx visual-ci` that would hit npm)
+│   │   ├── invocation.js          # How to run visual-ci again, for hints (`npx -y visual-ci@<version>` where it is not installed)
 │   │   ├── database.js            # loadDatabase(): db.js + a better-sqlite3 check, one clear error with the fix
 │   │   ├── capture.js             # Playwright multi-viewport capture engine
 │   │   ├── compare.js             # Pixel comparison and canvas dimension normalizer
@@ -101,7 +103,7 @@ Visual Regression Testing Project/
 │   │   └── prComment.js           # The action's pull request comment: render the result, update the bot's sticky comment
 │   ├── shared/
 │   │   ├── text.js                # No-dependency text helpers (sanitizeForDisplay, mdCode) for the CLI, the server and the action
-│   │   └── packageSpec.js         # Where printed npx commands get visual-ci from (github: until the npm release)
+│   │   └── packageSpec.js         # Printed npx commands pin the npm package: `visual-ci@<version>`
 │   └── server/                    # Web review dashboard & REST API
 │       ├── app.js                 # Express server configuration; startServer({ port, host })
 │       ├── db.js                  # SQLite schema and queries
@@ -133,6 +135,7 @@ Visual Regression Testing Project/
 │               └── shortcuts.js   # Run page keyboard shortcuts (j/k/a/r/1-3/?) and help dialog
 ├── scripts/
 │   ├── check-package.js           # prepublishOnly: npm pack --dry-run must hold only the allowlist, nothing secret-looking
+│   ├── image-source-hash.sh       # SHA-256 of the image's source files: the published image's label, checked by the action
 │   ├── demo-app.js                # Static demo site (the visual CI target) with original/regressed/redesign variants
 │   ├── serve-demo.js              # Serves the demo site on :4567 (npm run demo:serve; DEMO_VARIANT=regressed|redesign for a changed page)
 │   ├── demo.js                    # Interactive regression demo (npm run demo)
@@ -167,13 +170,14 @@ Visual Regression Testing Project/
     ├── import-ui.test.js          # Chromium: import by file picker and drag-and-drop, progress, errors, axe, static mode
     ├── docker.test.js             # Docker image tag matches the pinned Playwright version
     ├── action.test.js             # action.yml + workflows: structure, no expressions in scripts, steps run by their real if:, fake docker, end to end
+    ├── release.test.js            # release.yml: triggers, permissions, no tokens, dry run; guard/publish/tag steps run with fake npm and gh
     ├── action-report.test.js      # Action outputs from the JSON result: path mapping, upload modes, missing/invalid results
     ├── pr-comment.test.js         # PR comment: mdCode escaping, rendering and caps, sticky upsert (bot only), the step's run()
     ├── server.test.js             # Express REST API and dashboard view tests (incl. route history)
     ├── serve.test.js              # visual-ci serve / startServer: free port, -c storageDir, PORT, SIGINT/SIGTERM, exit 2 cases
     ├── install-browsers.test.js   # visual-ci install-browsers: our Playwright's CLI, exact argv (fake spawn), --dry-run, exit codes
     ├── lazy-imports.test.js       # Loader hook breaks better-sqlite3 (package or binary) or Playwright: what still works, test warns once, import/serve exit 2
-    ├── invocation.test.js         # cliCommand(): the command hints show (never a bare npx visual-ci where it is not installed)
+    ├── invocation.test.js         # cliCommand() and packageSpec: the command hints show (pinned npx visual-ci@<version> where it is not installed)
     ├── package.test.js            # npm pack --dry-run: what ships, stray files left out, check-package.js refuses them; package.json, LICENSE
     ├── fixtures/broken-modules/   # node --import hook (VRT_BREAK): better-sqlite3 missing or without its binary, Playwright missing
     ├── storage-dir.test.js        # Custom storageDir honoured by CLI and dashboard
@@ -209,22 +213,16 @@ Visual Regression Testing Project/
 
 visual-ci is a command-line tool you add to your project as a dev dependency. It needs **Node.js 22 or newer**.
 
-> **Not on npm yet.** The package has not been published. Until the first release, install it from GitHub:
->
-> ```bash
-> npm i -D github:abhishek-k-33/Visual_Regression_Testing
-> ```
->
-> After the first release it will be `npm i -D visual-ci`. Until then never run `npx visual-ci` in a folder where it is **not** installed: npx would download whatever is published under that name on npm, which is not this project.
-
 ```bash
-npm i -D github:abhishek-k-33/Visual_Regression_Testing   # after the first release: npm i -D visual-ci
+npm i -D visual-ci
 npx visual-ci install-browsers                            # the Chromium build visual-ci's Playwright needs
 npx visual-ci test -u http://localhost:3000               # with a visual.config.json in the project
 npx visual-ci serve                                       # review the results on http://localhost:4000
 ```
 
-`npx visual-ci ...` runs the copy installed in your project (it is only safe where visual-ci is installed, see above). In `package.json` scripts, plain `visual-ci ...` works too.
+> **0.9.x is a pre-1.0 release.** It is complete and tested, but options and outputs may still change before 1.0.0. Pin the exact version (`npm i -D -E visual-ci`) if you want no surprises.
+
+`npx visual-ci ...` runs the copy installed in your project. In `package.json` scripts, plain `visual-ci ...` works too. Where visual-ci is **not** installed, use the exact version, e.g. `npx -y visual-ci@0.9.0 import ...` (that is what the pull request comment and the CLI's hints print): a bare `npx visual-ci` there would download whatever version is the newest on npm.
 
 **The run database needs better-sqlite3**, a native module with prebuilt binaries for Linux (glibc and musl), macOS and Windows on x64 and arm64. If it can't be loaded (another platform, or a broken install), `visual-ci test` still runs and keeps its exit code: it warns once that the run won't appear in the dashboard, and `run.json` and the `--json` result are written as usual. `serve` and `import` need the database and exit with `2`, saying how to fix it: reinstall on a supported platform, or build it from source with `npm run build-release` inside `node_modules/better-sqlite3` (needs Python, make and a C++ compiler). `capture`, `install-browsers`, `--help` and `--version` don't load it (nor Playwright, except `capture`).
 
@@ -356,7 +354,7 @@ Schema `visual-ci-result`, version `1`. Future versions only add fields; existin
 {
   "schema": "visual-ci-result",
   "version": 1,
-  "tool": { "name": "visual-ci", "version": "1.0.0" },
+  "tool": { "name": "visual-ci", "version": "0.9.0" },
   "command": "test",
   "status": "failed",
   "exit_code": 1,
@@ -488,11 +486,11 @@ When the visual check fails in GitHub Actions, review it in your own dashboard i
    - **On the command line:**
      ```bash
      node src/cli/index.js import ~/Downloads/visual-regression-diffs.zip
-     # or, without a checkout (fetches visual-ci from this GitHub repository):
-     npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci import ~/Downloads/visual-regression-diffs.zip
+     # or, without a checkout or an install (visual-ci from npm, at the version that ran in CI):
+     npx -y visual-ci@0.9.0 import ~/Downloads/visual-regression-diffs.zip
      ```
-     The npm package is **not published yet**, so never give `npx` the bare name `visual-ci`: that name on npm is not ours, and npx would download and run whatever is published under it. `-p github:abhishek-k-33/Visual_Regression_Testing` makes npx fetch this repository instead (the first run installs its dependencies, about half a minute).
-     It prints each imported run with its dashboard link, e.g. `http://localhost:4000/runs/run_1732440000000` (using `PORT` if you set it), and the command that opens the dashboard, written for how you ran the import (`npx visual-ci serve` when visual-ci is installed in the project, the same `npx -y -p github:...` command when run through npx, `node src/cli/index.js serve` in a checkout).
+     `-y` skips npx's "Ok to proceed?" question; the exact version (`@0.9.0`) makes npx run that release rather than whatever is newest (the first run downloads it and its dependencies). The pull request comment prints this command with the version the action used.
+     It prints each imported run with its dashboard link, e.g. `http://localhost:4000/runs/run_1732440000000` (using `PORT` if you set it), and the command that opens the dashboard, written for how you ran the import (`npx visual-ci serve` when visual-ci is installed in the project, the same `npx -y visual-ci@<version>` command when run through npx, `node src/cli/index.js serve` in a checkout).
 3. Imported runs carry an **Imported** badge on the dashboard and in the run header.
 
 ```text
@@ -612,13 +610,15 @@ The repository is also a GitHub Action (`action.yml`). It runs `visual-ci test` 
       - uses: actions/checkout@v4
       - run: npm ci
       - run: npm start &                           # start your app in the background
-      - uses: abhishek-k-33/Visual_Regression_Testing@v1
+      - uses: abhishek-k-33/Visual_Regression_Testing@v0
         with:
           base-url: http://127.0.0.1:3000
           wait-on: http://127.0.0.1:3000/
 ```
 
-> **`@v1` does not exist yet:** it is created with the first release. Until then use `@main`, or better a full commit SHA (`@<40-character sha>`), which can't change under you.
+> **Which version:** `@v0` is the newest 0.x release (it moves with each release: 0.9.0, 0.9.1, ...). `@v1` comes with version 1.0.0; until then use `@v0`. For a version that never changes under you, use an exact tag (`@v0.9.0`) or a full commit SHA (`@<40-character sha>`). `@main` runs the newest, unreleased code.
+>
+> **Faster from a release:** used as `@v0` (or an exact tag), the action pulls the published image `ghcr.io/abhishek-k-33/visual-ci:<version>` instead of building it, which saves about 45 s per job. It takes the image only if it was built from exactly the same files as the action (a source hash in the image's label), so `@main` or a commit after a release builds its own image, as does `uses: ./` in this repository. If the pull fails, it builds (a notice says why).
 
 Your repository needs a `visual.config.json` (routes, viewports, threshold; see *Configuration* above) and committed baselines in `storage/baselines/` (see [Baselines](#baselines-in-your-repo) below). A complete workflow:
 
@@ -641,7 +641,7 @@ jobs:
       - run: npm ci && npm run build
       - run: npm start > app.log 2>&1 &
       - id: visual
-        uses: abhishek-k-33/Visual_Regression_Testing@main
+        uses: abhishek-k-33/Visual_Regression_Testing@v0
         with:
           base-url: http://127.0.0.1:3000
           wait-on: http://127.0.0.1:3000/
@@ -668,7 +668,7 @@ jobs:
 | `artifact-name` | `visual-regression-diffs` | Artifact name. Must be **unique within the workflow run**, or the upload (and the job) fails, even on a pass: in a matrix, or when the action runs more than once in a job, give each use its own name (e.g. `visual-diffs-${{ matrix.os }}`) and `run-id`. |
 | `upload-artifact` | `on-failure` | When to upload the run folder: `on-failure`, `always` or `never` (see below). An empty folder is never uploaded. |
 | `retention-days` | *(repository default)* | Days to keep the artifact, 1-90. |
-| `image` | *(build)* | A prebuilt image to `docker pull` and use instead of building this action's `Dockerfile` (saves a minute or two per job). It must contain this tool at `/app`, at the same version as the action. |
+| `image` | *(published or built)* | A prebuilt image to `docker pull` and use. Without it the action uses the published `ghcr.io/abhishek-k-33/visual-ci:<version>` when that was built from the same files as the action, and otherwise (and always with `uses: ./`) builds its own `Dockerfile` (see *What it does*). An `image` you give must contain this tool at `/app`, at the same version as the action; if it can't be pulled, the step fails. |
 | `comment` | `true` | `true`: on `pull_request` events (only those), keep one comment with the result on the pull request (needs `pull-requests: write`, see [Pull request comment](#pull-request-comment)). `false`: never comment. |
 | `comment-id` | `default` | Which comment this use of the action owns: letters, digits, `.`, `_` and `-`, at most 64. Give each use its own (e.g. `${{ matrix.browser }}`) for one comment per use; uses with the same id overwrite each other's comment. |
 | `github-token` | `${{ github.token }}` | Token for the comment. Keep the default: the comment is then written by `github-actions[bot]`, and only comments by `github-actions[bot]` are ever updated. With a personal access token or a GitHub App token (another author) every run adds a new comment (see below). An empty or unavailable token makes the comment step fail before it starts: a warning, the result is unchanged. |
@@ -701,7 +701,7 @@ All paths are absolute paths on the runner. The outputs are set even when the jo
 ### What it does
 
 1. Fails unless the runner is Linux, then validates the inputs.
-2. Builds the image from the action's own `Dockerfile` (`docker build -t visual-ci-action:local "$GITHUB_ACTION_PATH"`), or pulls `image`. This comes first, so your app has the build time to start. Before that it copies the action's own scripts (`src/ci`, `src/shared`, `package.json`) read-only to `$RUNNER_TEMP/visual-ci-scripts`, which is never mounted into the container. The result and comment steps, which hold the token, load their code from that copy, so a page that compromised the browser can't change it even when the action folder is your workspace (`uses: ./`).
+2. Gets the image. With `image` set: pulls it. Used from the workspace (`uses: ./`, the action folder is inside `$GITHUB_WORKSPACE`): always builds it from the action's own `Dockerfile` (`docker build -t visual-ci-action:local "$GITHUB_ACTION_PATH"`), since that is the code under test and a published image of the same version would hold older code. Used from GitHub (`uses: abhishek-k-33/Visual_Regression_Testing@v0`): pulls `ghcr.io/abhishek-k-33/visual-ci:<version from the action's package.json>` and uses it if its `io.github.abhishek-k-33.visual-ci.source-sha256` label equals the hash of the action's own image files (`scripts/image-source-hash.sh`); otherwise (no image for that version yet, a private package, or another commit such as `@main`) it says why in a notice and builds. This comes first, so your app has the build time to start. Before that it copies the action's own scripts (`src/ci`, `src/shared`, `package.json`) read-only to `$RUNNER_TEMP/visual-ci-scripts`, which is never mounted into the container. The result and comment steps, which hold the token, load their code from that copy, so a page that compromised the browser can't change it even when the action folder is your workspace (`uses: ./`).
 3. If `wait-on` is set, polls it with `curl` until it answers or `wait-timeout` passes.
 4. Runs `node /app/src/cli/index.js test --json ... --strict|--no-strict` in it with `docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI=true`, the workspace mounted at `/github/workspace` (working directory `/github/workspace/<working-directory>`), the action's own folder `$RUNNER_TEMP/visual-ci` at `/visual-ci-temp` (for the JSON result) and the step summary file. Nothing else of `$RUNNER_TEMP` is mounted: it holds the runner's command files (`GITHUB_ENV`, `GITHUB_PATH`, ...) and the event payload, which a page compromising the browser could otherwise rewrite. `--network host` lets the container reach your app on `localhost`; `--user` keeps every file it writes owned by the runner user (no root-owned `storage/`). The branch and commit come from `GITHUB_HEAD_REF`/`GITHUB_REF_NAME` and `GITHUB_SHA`.
 5. Reads the JSON result (`actions/github-script`, `src/ci/actionReport.js`) and sets the outputs. The CLI records paths relative to its working directory, so `storage/runs/<id>` becomes `$GITHUB_WORKSPACE/<working-directory>/storage/runs/<id>`; a container path under `/github/workspace` or `/visual-ci-temp` is mapped to `$GITHUB_WORKSPACE` or `$RUNNER_TEMP/visual-ci`, and anything else has no runner path (empty output). If the token can list the run's artifacts (`actions: read`), it also warns when `artifact-name` is already taken in this run.
@@ -718,7 +718,7 @@ All paths are absolute paths on the runner. The outputs are set even when the jo
 
 In every mode only the folder of **this** run is uploaded (`<storage>/runs/<run-id>`), and only if the result names it, it really lies inside the workspace (also once symlinks are resolved), it contains no symlinks, and it holds at least one file. Never the whole `storage/`. When the run stopped before its first screenshot (invalid config, image build failed, the first page could not load) there is nothing to upload, and the `artifact-*` outputs stay empty.
 
-**Which artifacts can be imported:** a run that finished comparing (exit `0` or `1`) has `run.json` at the root of the zip, so the downloaded artifact imports as is: `npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci import visual-regression-diffs.zip` (or `node src/cli/index.js import ...` from a checkout) or **Import CI run** in the dashboard (see [Review a CI Run Locally](#6-review-a-ci-run-locally-dashboard-upload-or-visual-ci-import)). An artifact from an **error run (exit `2`)** holds only the raw screenshots taken before the error, for debugging: it has no `run.json` and is **not importable** (the import refuses partial runs on purpose).
+**Which artifacts can be imported:** a run that finished comparing (exit `0` or `1`) has `run.json` at the root of the zip, so the downloaded artifact imports as is: `npx -y visual-ci@0.9.0 import visual-regression-diffs.zip` (or `node src/cli/index.js import ...` from a checkout) or **Import CI run** in the dashboard (see [Review a CI Run Locally](#6-review-a-ci-run-locally-dashboard-upload-or-visual-ci-import)). An artifact from an **error run (exit `2`)** holds only the raw screenshots taken before the error, for debugging: it has no `run.json` and is **not importable** (the import refuses partial runs on purpose).
 
 ### Pull request comment
 
@@ -738,13 +738,13 @@ On `pull_request` events the action keeps **one comment** on the pull request wi
 > Review it in your local dashboard:
 >
 > ```sh
-> gh run download 4242 -R owner/repo -n 'visual-regression-diffs' -D vrt-4242 && npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci import vrt-4242
+> gh run download 4242 -R owner/repo -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-ci@0.9.0 import vrt-4242
 > ```
 >
 > <sub>visual-ci · commit `0637412` · updated 2026-11-26 10:41 UTC</sub>
 
 - **What it shows:** the status with its counts (passed, changed, missing baseline, new baselines), or the error's code and message; a table of the changed snapshots only (`DIFF` and `MISSING_BASELINE`: route, viewport, mismatch rounded to 0.01%), at most 50 rows, then "…and N more"; links to the workflow run and the artifact; the pull request's head commit (not the merge commit `GITHUB_SHA`) and the time (UTC). The comment stays under 60,000 bytes of UTF-8 (GitHub's limit is 65,536 characters): table rows are dropped first, the headline always stays. If the artifact upload failed (which fails the job even when every snapshot matched), the comment says so instead of "passed".
-- **Import snippet:** shown only when the artifact can be imported (exit `0` or `1`, and an artifact was uploaded). For an error run it says the artifact holds debugging screenshots only. It runs `npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci`, which fetches visual-ci from this repository: the npm package is not published yet, and the npm name `visual-ci` is not ours.
+- **Import snippet:** shown only when the artifact can be imported (exit `0` or `1`, and an artifact was uploaded). For an error run it says the artifact holds debugging screenshots only. It runs `npx -y visual-ci@<version>` with the version of the action that made the run (read from the action's own `package.json`), so the import uses the same visual-ci that wrote the result, wherever it is installed or not.
 - **Only `pull_request` events.** `pull_request_target` is not supported: the comment would name the pull request's head commit, while such a job usually tests the base branch.
 - **Permissions:** the job needs `pull-requests: write` (and `contents: read` for the checkout):
   ```yaml
@@ -770,7 +770,7 @@ On `pull_request` events the action keeps **one comment** on the pull request wi
     matrix:
       app: [web, admin]
   steps:
-    - uses: abhishek-k-33/Visual_Regression_Testing@main
+    - uses: abhishek-k-33/Visual_Regression_Testing@v0
       with:
         base-url: http://127.0.0.1:3000
         working-directory: apps/${{ matrix.app }}
@@ -784,11 +784,11 @@ On `pull_request` events the action keeps **one comment** on the pull request wi
 
 Baselines are PNGs in `<working-directory>/storage/baselines/` (or your `storageDir`), committed to git. They must be rendered by **the same Docker image** the action uses, or fonts and anti-aliasing will differ. Two ways to create or update them:
 
-- **Locally, with the image:** build it from this repository and run it against your app from your project folder:
+- **Locally, with the image:** pull the published image of the version your workflow uses (or build it from this repository: `docker build -t visual-ci https://github.com/abhishek-k-33/Visual_Regression_Testing.git#v0.9.0`) and run it against your app from your project folder:
   ```bash
-  docker build -t visual-ci https://github.com/abhishek-k-33/Visual_Regression_Testing.git#main
+  docker pull ghcr.io/abhishek-k-33/visual-ci:0.9.0
   docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD:/work" -w /work visual-ci \
+    -v "$PWD:/work" -w /work ghcr.io/abhishek-k-33/visual-ci:0.9.0 \
     node /app/src/cli/index.js test --update-baselines -u http://127.0.0.1:3000
   git add storage/baselines && git commit -m "test: update visual baselines"
   ```
@@ -823,6 +823,22 @@ The project includes pre-configured automation for GitHub Actions (`.github/work
 - **Rich Markdown Step Summaries**: Generates a formatted table of every tested route, viewport, mismatch percentage, and pass/fail badge directly in the GitHub Actions run summary (`GITHUB_STEP_SUMMARY`).
 - **Diff Artifact Downloads**: On any visual regression failure (or error), the run's folder (`storage/runs/<run-id>/`) is uploaded as a workflow artifact (`visual-regression-diffs`, kept 7 days) for quick inspection. The run folder includes `run.json`, a machine-readable record of the run (status, git info, and per snapshot: route, viewport, status, mismatch, file names and the compared baseline's hash), so a CI run can be re-created without its database: `visual-ci import visual-regression-diffs.zip` loads it into your local dashboard (see [Review a CI Run Locally](#6-review-a-ci-run-locally-dashboard-upload-or-visual-ci-import)).
 
+### Releases (`.github/workflows/release.yml`)
+
+Pushing a version tag (`v0.9.1`, `v1.0.0-rc.1`) releases that version; [RELEASING.md](RELEASING.md) is the step-by-step checklist. The jobs:
+
+```text
+verify ──┬── npm ────┬── release
+         └── image ──┘
+```
+
+- **verify** (`contents: read`): the tag must be exactly `v` + the `package.json` version (else it fails and says how to fix it); then `npm ci`, Playwright Chromium, the whole test suite and `scripts/check-package.js`.
+- **npm** (`contents: read`, `id-token: write`): publishes `visual-ci@<version>` with npm **trusted publishing**: npm accepts a short-lived OIDC token from this workflow, so no npm token exists anywhere (Node 24, npm 11.5.1 or newer, provenance added automatically). It installs no dependencies, skips a version that is already on npm (0.9.0 was published by hand), and publishes prereleases under the dist-tag `next`.
+- **image** (`contents: read`, `packages: write`): builds the `Dockerfile` and pushes `ghcr.io/abhishek-k-33/visual-ci:<version>`, plus `:<major>` and `:latest` for a full release, with OCI labels (`org.opencontainers.image.source` links the package to this repository) and the source-hash label the action checks. Then it pulls the pushed image and checks its label and `--version`.
+- **release** (`contents: write`): creates the GitHub release with generated notes (`--prerelease` for prereleases; an existing release is left alone) and, for full releases, moves the major tag (`v0`, later `v1`) to this commit through the REST API.
+
+`concurrency: release` runs one release at a time and never cancels one. **Actions → Release → Run workflow** is a dry run by default (`dry-run: true`): every check and the image build run, but nothing is published, pushed or tagged. `tests/release.test.js` checks the workflow and runs its scripts against fake `npm` and `gh` commands.
+
 ### Live demo on GitHub Pages (`.github/workflows/pages.yml`)
 
 - **Build**: on pushes and pull requests to `main` that touch `src/`, `scripts/`, the package files or the workflow, runs `scripts/build-static-demo.js` (see [Build the Static Demo](#7-build-the-static-demo-github-pages)) with the repository name as the base path, and uploads `_site` as the Pages artifact. On pull requests it only builds, so a change that breaks the demo fails the PR.
@@ -836,7 +852,7 @@ The project includes pre-configured automation for GitHub Actions (`.github/work
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 967 Vitest unit, integration & browser tests
+# Run all 1066 Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -869,16 +885,17 @@ node tests/verify-phase-5.js
  ✓ tests/json-target.test.js (7 tests)
  ✓ tests/capture-errors.test.js (8 tests)
  ✓ tests/install-browsers.test.js (8 tests)
- ✓ tests/invocation.test.js (9 tests)
+ ✓ tests/invocation.test.js (12 tests)
  ✓ tests/lazy-imports.test.js (14 tests)
  ✓ tests/package.test.js (16 tests)
  ✓ tests/demo-app.test.js (8 tests)
  ✓ tests/build-static-demo.test.js (14 tests)
  ✓ tests/db.test.js (19 tests)
  ✓ tests/docker.test.js (3 tests)
- ✓ tests/action.test.js (218 tests)
+ ✓ tests/action.test.js (235 tests)
  ✓ tests/action-report.test.js (65 tests)
- ✓ tests/pr-comment.test.js (83 tests)
+ ✓ tests/pr-comment.test.js (85 tests)
+ ✓ tests/release.test.js (77 tests)
  ✓ tests/manifest.test.js (19 tests)
  ✓ tests/import.test.js (104 tests)
  ✓ tests/upload-import.test.js (24 tests)
@@ -897,8 +914,8 @@ node tests/verify-phase-5.js
  ✓ tests/a11y-axe.test.js (14 tests)
  ✓ tests/keyboard-ui.test.js (20 tests)
 
- Test Files  39 passed (39)
-      Tests  967 passed (967)
+ Test Files  40 passed (40)
+      Tests  1066 passed (1066)
 ```
 
 ---

@@ -652,10 +652,19 @@ describe('README documents the action', () => {
 
   it('has a "Use it in your repo (GitHub Action)" section with a usage snippet', () => {
     expect(section).not.toBe('');
-    expect(section).toContain('uses: abhishek-k-33/Visual_Regression_Testing@v1');
+    expect(section).toContain('uses: abhishek-k-33/Visual_Regression_Testing@v0');
+    expect(section).not.toMatch(/uses: abhishek-k-33\/Visual_Regression_Testing@(v1|main)\b/); // @v1 comes with 1.0.0
+    expect(section).toMatch(/`@v1` comes with version 1\.0\.0; until then use `@v0`/);
     expect(section).toMatch(/base-url:/);
     expect(section).toMatch(/wait-on:/);
     expect(section).toMatch(/@main/);
+  });
+
+  it('explains the published image: pulled when used from a release (about 45 s saved), built for uses: ./ and unreleased commits', () => {
+    expect(section).toMatch(/saves about 45 s per job/);
+    expect(section).toContain('ghcr.io/abhishek-k-33/visual-ci:<version>');
+    expect(section).toMatch(/`@main` or a commit after a release builds its own image, as does `uses: \.\/`/);
+    expect(section).toContain('io.github.abhishek-k-33.visual-ci.source-sha256');
   });
 
   it('installs and starts the app in separate steps (npm ci must not race wait-on)', () => {
@@ -685,21 +694,28 @@ describe('README documents the action', () => {
     expect(section).not.toMatch(/Pull request comments are not part of the action yet/);
   });
 
-  it('never tells anyone to run a bare `npx visual-ci` (an npm name that is not ours) where it is not installed, and says the package is unpublished', () => {
-    // `npx visual-ci` only appears where visual-ci is installed (npx then runs that local
-    // copy): in the "Install as a package" section, after the warning, or on a line that
-    // says so. `npx -y visual-ci` (fetch from the registry without asking) never appears.
-    expect(readme).not.toMatch(/npx -y visual-ci\b/);
+  it('installs from npm, and never tells anyone to run an unpinned `npx visual-ci` where it is not installed', () => {
     const install = readme.slice(readme.indexOf('### Install as a package'), readme.indexOf('### Installation (from a checkout'));
-    expect(install).toMatch(/\*\*Not on npm yet\.\*\*/);
-    expect(install).toContain('npm i -D github:abhishek-k-33/Visual_Regression_Testing');
-    expect(install).toMatch(/never run `npx visual-ci` in a folder where it is \*\*not\*\* installed/);
+    expect(install).toMatch(/^npm i -D visual-ci$/m);
+    expect(install).toMatch(/^npx visual-ci install-browsers\b/m);
+    expect(install).toMatch(/\*\*0\.9\.x is a pre-1\.0 release\.\*\*/);
+    expect(readme).not.toMatch(/Not on npm yet|not published yet|github:abhishek-k-33\/Visual_Regression_Testing/);
+    // npx -y (download without asking) only ever with an exact version (or the <version> placeholder).
+    expect(readme).not.toMatch(/npx -y (-p \S+ )?visual-ci(?!@(\d+\.\d+\.\d+|<version>))/);
+    // A plain `npx visual-ci` only where visual-ci is installed: the install section, or a line that says so.
     const outside = readme.replace(install, '').split('\n').filter((line) => /npx visual-ci\b/.test(line));
     expect(outside.length).toBeGreaterThan(0);
-    for (const line of outside) expect(line, line).toMatch(/installed|never a bare/);
+    for (const line of outside) expect(line, line).toMatch(/installed/);
     expect(fs.readFileSync('src/server/public/js/import-upload.js', 'utf8')).not.toMatch(/npx (-y )?visual-ci\b/);
-    expect(readme).toContain('npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci import');
-    expect(readme).toMatch(/npm package is \*\*not published yet\*\*/);
+    expect(readme).toContain(`npx -y visual-ci@${PKG_VERSION} import`);
+  });
+
+  it('every pinned version in the README is the package.json version (bump it with each release)', () => {
+    const pins = [...readme.matchAll(/visual-ci[@:](\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g)].map((m) => m[1]);
+    const tags = [...readme.matchAll(/(?:@|#)v(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]);
+    expect(pins.length).toBeGreaterThanOrEqual(4);
+    const stale = [...pins, ...tags].filter((v) => v !== PKG_VERSION);
+    expect(stale, `README pins other versions than ${PKG_VERSION}`).toEqual([]);
   });
 
   it('documents pull_request only, duplicates with a concurrency group, and PAT / App tokens', () => {
