@@ -1,6 +1,6 @@
 {
   "name": "visual-ci",
-  "version": "1.0.0",
+  "version": "0.9.0",
   "description": "Self-hosted visual regression testing for CI: Playwright screenshots, pixel diffs, a review dashboard and a GitHub Action",
   "keywords": [
     "visual-regression",
