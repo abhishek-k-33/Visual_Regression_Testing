@@ -83,10 +83,12 @@ export function dashboardUrl(host, port) {
 }
 
 /**
- * Opens the database and starts the dashboard. Defaults: PORT env or 4000, and
+ * Starts the dashboard, then opens the database. Defaults: PORT env or 4000, and
  * HOST env or 127.0.0.1 (loopback only; HOST=0.0.0.0 exposes it on the network,
- * which Docker does). Prints the URL once it is listening; listen errors (port in
- * use...) are emitted as the returned server's 'error' event.
+ * which Docker does). The database is opened (and created) only once the port is
+ * ours, so a busy port never leaves a new data.sqlite behind. Prints the URL when it
+ * is ready. Listen errors (port in use...) and a database that can't be opened are
+ * emitted as the returned server's 'error' event (the server is then closed).
  *
  * @param {object} [options]
  * @param {number|string} [options.port]
@@ -95,8 +97,14 @@ export function dashboardUrl(host, port) {
  * @returns {import('node:http').Server}
  */
 export function startServer({ port = process.env.PORT || 4000, host = process.env.HOST || '127.0.0.1', log = console.log } = {}) {
-  getDb();
   const server = app.listen(port, host, () => {
+    try {
+      getDb(); // before any request is handled: listeners run synchronously
+    } catch (err) {
+      server.close();
+      server.emit('error', err);
+      return;
+    }
     const actualPort = server.address().port; // the real one when port 0 was asked for
     log('──────────────────────────────────────────────────────');
     log('  Visual Regression Dashboard running at:');

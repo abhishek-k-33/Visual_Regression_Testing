@@ -116,6 +116,32 @@ describe('startServer', () => {
     }
   });
 
+  it('opens the database only once it is listening: a busy port creates no data.sqlite', async () => {
+    const blocker = net.createServer();
+    await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+    try {
+      const server = startServer({ port: blocker.address().port, host: '127.0.0.1', log: () => {} });
+      const err = await new Promise((resolve) => server.once('error', resolve));
+      expect(err.code).toBe('EADDRINUSE');
+      expect(fs.readdirSync(storage)).toEqual([]);
+    } finally {
+      await new Promise((resolve) => blocker.close(resolve));
+    }
+  });
+
+  it('a database that cannot be opened is an error event, and the server is closed', async () => {
+    const notADir = path.join(storage, 'file');
+    fs.writeFileSync(notADir, 'x');
+    process.env.VISUAL_STORAGE_DIR = notADir; // data.sqlite would have to go inside a file
+    const lines = [];
+    const server = startServer({ port: 0, host: '127.0.0.1', log: (line) => lines.push(line) });
+    const err = await new Promise((resolve) => server.once('error', resolve));
+    expect(err.code).toMatch(/^(ENOTDIR|EEXIST)$/);
+    await new Promise((resolve) => (server.listening ? server.once('close', resolve) : resolve()));
+    expect(server.listening).toBe(false);
+    expect(lines).toEqual([]); // no URL for a dashboard that isn't running
+  });
+
   it('dashboardUrl: localhost for loopback and all-interfaces hosts, the host itself otherwise', () => {
     expect(dashboardUrl('127.0.0.1', 4000)).toBe('http://localhost:4000');
     expect(dashboardUrl('0.0.0.0', 4000)).toBe('http://localhost:4000');
@@ -225,6 +251,7 @@ describe('visual-ci serve', () => {
       const { code, out } = await runCli(['serve', '-p', String(blocker.address().port)], { cwd: work });
       expect(code).toBe(2);
       expect(out).toContain(`port ${blocker.address().port} on 127.0.0.1 is already in use`);
+      expect(fs.existsSync(path.join(work, 'storage'))).toBe(false); // no data.sqlite left behind
     } finally {
       await new Promise((resolve) => blocker.close(resolve));
     }
