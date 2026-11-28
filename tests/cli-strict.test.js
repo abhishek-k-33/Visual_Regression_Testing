@@ -14,6 +14,9 @@ function runCli(cwd, args, { ci }) {
   const env = { ...process.env };
   delete env.CI;
   delete env.GITHUB_STEP_SUMMARY;
+  // Its storage is <cwd>/storage, which the tests read: an outer VISUAL_STORAGE_DIR
+  // (e.g. a throwaway one set for the whole suite) would send it elsewhere.
+  delete env.VISUAL_STORAGE_DIR;
   if (ci) env.CI = 'true';
   return new Promise((resolve) => {
     execFile('node', [CLI, 'test', ...args], { cwd, env }, (err, stdout, stderr) => {
