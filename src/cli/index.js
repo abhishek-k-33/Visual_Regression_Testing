@@ -582,7 +582,8 @@ program
   .option('-y, --yes', 'Ask nothing: use the defaults for every value not given (needed when stdin is not a terminal)')
   .option('-c, --config <path>', 'Where to write the config, relative to the working directory (default: visual.config.json)')
   .action(async (options) => {
-    process.exit(await runInit(options));
+    // exitCode, not exit(): the printed next steps reach a pipe in full (pipes are async on macOS).
+    process.exitCode = await runInit(options);
   });
 
 // Fallback / default action
