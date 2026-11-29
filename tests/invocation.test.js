@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import path from 'node:path';
 import fs from 'node:fs';
 import { CLI_FILE, cliCommand, shellQuote } from '../src/cli/invocation.js';
-import { PACKAGE_NAME, RELEASE_VERSION, packageSpec, npxCommand } from '../src/shared/packageSpec.js';
+import { GITHUB_PACKAGE_SPEC, PACKAGE_NAME, RELEASE_VERSION, packageSpec, npxCommand } from '../src/shared/packageSpec.js';
 import { IMPORT_PACKAGE_SPEC as PR_COMMENT_SPEC } from '../src/ci/prComment.js';
 
 const PKG_VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
@@ -53,10 +53,12 @@ describe('cliCommand', () => {
       .toBe('node src/cli/index.js');
   });
 
-  it('without a readable version, the npx cases fall back to visual-ci (never an unpinned npx)', () => {
+  it('without a readable version, the npx cases fetch visual-ci from this repository (never an unpinned npx visual-ci)', () => {
+    const fromGithub = 'npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci';
+    expect(GITHUB_PACKAGE_SPEC).toBe('github:abhishek-k-33/Visual_Regression_Testing');
     const npxCache = at('home', 'me', '.npm', '_npx', '0123abcd', 'node_modules', 'visual-ci', 'src', 'cli', 'index.js');
-    expect(cliCommand({ file: npxCache, cwd: at('home', 'me'), version: 'unknown' })).toBe('visual-ci');
-    expect(cliCommand({ file: '/app/src/cli/index.js', cwd: '/github/workspace', env: { GITHUB_ACTIONS: 'true' }, version: 'unknown' })).toBe('visual-ci');
+    expect(cliCommand({ file: npxCache, cwd: at('home', 'me'), version: 'unknown' })).toBe(fromGithub);
+    expect(cliCommand({ file: '/app/src/cli/index.js', cwd: '/github/workspace', env: { GITHUB_ACTIONS: 'true' }, version: 'unknown' })).toBe(fromGithub);
   });
 
   it('installed somewhere else (a global install): visual-ci, which is on the PATH', () => {

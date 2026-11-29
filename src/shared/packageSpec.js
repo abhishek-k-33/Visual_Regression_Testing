@@ -15,6 +15,12 @@
 /** The npm package name. */
 export const PACKAGE_NAME = 'visual-ci';
 
+/**
+ * This repository as an npm spec (`npx -y -p <it> visual-ci`): the fallback when the
+ * version can't be read, so a hint never becomes an unpinned `npx visual-ci`.
+ */
+export const GITHUB_PACKAGE_SPEC = 'github:abhishek-k-33/Visual_Regression_Testing';
+
 /** A version npm can publish and a release tag can name: X.Y.Z, optionally -prerelease (no build metadata). */
 export const RELEASE_VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 

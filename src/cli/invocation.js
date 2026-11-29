@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { npxCommand } from '../shared/packageSpec.js';
+import { GITHUB_PACKAGE_SPEC, npxCommand } from '../shared/packageSpec.js';
 import { toDisplayPath } from './display.js';
 import { getToolVersion } from './manifest.js';
 
@@ -40,7 +40,7 @@ export function shellQuote(text) {
  *   dashboard is such a checkout, in /app: its hints read `node src/cli/index.js`.)
  *
  * The version is this copy's own (package.json). If that can't be read, the npx cases
- * fall back to `visual-ci`.
+ * fetch visual-ci from this repository instead: `npx -y -p github:... visual-ci`.
  *
  * @param {object} [options]
  * @param {string} [options.file=CLI_FILE] - Absolute path of the running src/cli/index.js
@@ -50,7 +50,7 @@ export function shellQuote(text) {
  * @returns {string}
  */
 export function cliCommand({ file = CLI_FILE, cwd = process.cwd(), env = process.env, version = getToolVersion() } = {}) {
-  const viaNpm = npxCommand(version) ?? 'visual-ci';
+  const viaNpm = npxCommand(version) ?? `npx -y -p ${GITHUB_PACKAGE_SPEC} visual-ci`;
   if (env.GITHUB_ACTIONS === 'true' && file.startsWith(`${IMAGE_APP_DIR}/`)) return viaNpm;
   const parts = file.split(path.sep);
   const nodeModules = parts.indexOf('node_modules');
