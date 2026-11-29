@@ -586,22 +586,31 @@ describe('publishing to npm (npm job)', { timeout: 30000 }, () => {
     expect(r.stdout).toContain('::notice title=release::visual-ci@0.9.0 is already on npm: not publishing it again.');
   });
 
-  it('publishes a new version of a package that exists (npm view prints nothing): --access public, the default dist-tag', async () => {
+  // What npm 10 and 11 really answer for a version that does not exist (of a package that does).
+  const NO_MATCH = 'npm error code E404\nnpm error 404 No match found for version 0.9.1\nnpm error 404\nnpm error 404  \'visual-ci@0.9.1\' is not in this registry.';
+
+  it('publishes a new version of a package that exists (npm view: E404 No match found for version): --access public, verbose', async () => {
+    const r = await run('0.9.1', { view: { error: NO_MATCH } });
+    expect(r.code, r.out).toBe(0);
+    expect(r.published).toEqual(['npm publish --access public --loglevel verbose']);
+  });
+
+  it('also publishes when npm view prints nothing and exits 0 (older npm behaviour, kept as a safe case)', async () => {
     const r = await run('0.9.1', { view: { found: '' } });
     expect(r.code, r.out).toBe(0);
-    expect(r.published).toEqual(['npm publish --access public']);
+    expect(r.published).toEqual(['npm publish --access public --loglevel verbose']);
   });
 
   it('publishes when the package is not on npm at all (E404)', async () => {
     const r = await run('0.9.1', { view: { error: E404 } });
     expect(r.code, r.out).toBe(0);
-    expect(r.published).toEqual(['npm publish --access public']);
+    expect(r.published).toEqual(['npm publish --access public --loglevel verbose']);
   });
 
   it('publishes a prerelease under the dist-tag next, so latest stays on the last full release', async () => {
-    const r = await run('1.0.0-rc.1', { view: { found: '' } });
+    const r = await run('1.0.0-rc.1', { view: { error: NO_MATCH.replaceAll('0.9.1', '1.0.0-rc.1') } });
     expect(r.code, r.out).toBe(0);
-    expect(r.published).toEqual(['npm publish --access public --tag next']);
+    expect(r.published).toEqual(['npm publish --access public --loglevel verbose --tag next']);
   });
 
   it('fails (and publishes nothing) when it cannot tell whether the version exists', async () => {
@@ -612,15 +621,15 @@ describe('publishing to npm (npm job)', { timeout: 30000 }, () => {
   });
 
   it.each(['true', '', 'yes'])('a dry run (dry-run %j) never publishes: it only packs', async (dryRun) => {
-    const r = await run('0.9.1', { dryRun, view: { found: '' } });
+    const r = await run('0.9.1', { dryRun, view: { error: NO_MATCH } });
     expect(r.code, r.out).toBe(0);
     expect(r.published).toEqual([]);
     expect(r.calls).toEqual(['npm view visual-ci@0.9.1 version', 'npm pack --dry-run']);
-    expect(r.stdout).toContain('Dry run: would run npm publish --access public for visual-ci@0.9.1.');
+    expect(r.stdout).toContain('Dry run: would run npm publish --access public --loglevel verbose for visual-ci@0.9.1.');
   });
 
   it('never has a token in its environment', async () => {
-    await run('0.9.1', { view: { found: '' } });
+    await run('0.9.1', { view: { error: NO_MATCH } });
     for (const line of sb.calls()) expect(line).toMatch(/\| NODE_AUTH_TOKEN= NPM_TOKEN=$/);
   });
 });
@@ -1022,6 +1031,8 @@ describe('RELEASING.md', () => {
     expect(doc).toContain('git tag v0.9.1 && git push origin v0.9.1');
     expect(doc).toMatch(/Change visibility/);
     expect(doc).toContain('ENEEDAUTH');
+    expect(doc).toMatch(/--loglevel verbose/);
+    expect(doc).toMatch(/Provenance needs a \*\*public\*\* repository/);
   });
 
   it('the trusted publisher names the environment "release", which the user creates (clicks or gh api), plus a tag ruleset', () => {

@@ -174,7 +174,7 @@ This proves that trusted publishing works end to end (and it uses the trusted pu
    git tag v0.9.1 && git push origin v0.9.1
    ```
 
-3. In **Actions → Release**, the **npm** job now really publishes. Afterwards [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) shows 0.9.1 with a **provenance** badge ("Built and signed on GitHub Actions"): that proves it came from this workflow. The image `:0.9.1` is pushed, `v0` moves to the new commit, and the GitHub release *v0.9.1* appears.
+3. In **Actions → Release**, the **npm** job now really publishes. Afterwards [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) shows 0.9.1 with a **provenance** badge ("Built and signed on GitHub Actions"): that proves it came from this workflow (provenance needs the repository to be public, which it is). The image `:0.9.1` is pushed, `v0` moves to the new commit, and the GitHub release *v0.9.1* appears.
 
 ---
 
@@ -198,6 +198,9 @@ A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `n
   - the **environment** on npmjs.com is not exactly `release`, or the job ran without it (only a real release uses it, never a dry run);
   - the job lost `permissions: id-token: write` (`tests/release.test.js` checks it is there);
   - npm older than 11.5.1 (the job updates it; check the *Use npm 11.5.1 or Newer* step's log).
+
+  The job publishes with `npm publish --access public --loglevel verbose`, because npm only explains a failed OIDC exchange in verbose logs: open the *Publish to npm* step and search for `oidc` (npm hides tokens in its logs).
+- **No provenance badge on npm:** Provenance needs a **public** repository (and a public package). It is added automatically with trusted publishing; a hand publish (like 0.9.0) never has one.
 - **"Tag v… is not allowed to deploy to release due to environment protection rules":** the environment's tag rule is missing or is not `v*` (step 5).
 - **"the tagged commit … is not on main"** in verify: the tag points at a commit that was never merged. Delete the tag (as below), merge the pull request, and tag the merged commit.
 - **"the tag v… does not match the package.json version …"** in verify: the tag points at a commit whose `package.json` has another version. Delete the wrong tag (`git push origin :refs/tags/v0.9.1` and `git tag -d v0.9.1`), bump the version in a pull request, merge, and tag the merged commit.

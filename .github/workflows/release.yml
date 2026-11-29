@@ -250,8 +250,10 @@ jobs:
           spec="$name@$VERSION"
 
           # Already on npm (0.9.0 was published by hand, or a re-run): nothing to do.
-          # `npm view` prints the version if it exists, prints nothing for an unknown
-          # version of a known package, and fails with E404 for an unknown package.
+          # `npm view <name>@<version> version` prints the version if it exists, and fails
+          # with E404 when it does not: "No match found for version ..." for a new version
+          # of a published package (npm 10 and 11), "Not Found" for an unpublished package.
+          # Empty output with exit 0 (older npm) also means "not published".
           err="$RUNNER_TEMP/npm-view.err"
           if found="$(npm view "$spec" version 2>"$err")"; then
             if [ "$found" = "$VERSION" ]; then
@@ -264,7 +266,9 @@ jobs:
             exit 1
           fi
 
-          args=(publish --access public)
+          # --loglevel verbose: npm logs why trusted publishing (OIDC) failed only at this
+          # level. Tokens are redacted from npm's logs.
+          args=(publish --access public --loglevel verbose)
           if [ "$PRERELEASE" = true ]; then args+=(--tag next); fi
           if [ "$DRY_RUN" != false ]; then
             echo "Dry run: would run npm ${args[*]} for $spec. Packing only:"
@@ -272,7 +276,7 @@ jobs:
             exit 0
           fi
           # prepublishOnly runs scripts/check-package.js again. Provenance is automatic
-          # with trusted publishing from a public repository.
+          # with trusted publishing, as long as the repository is public.
           npm "${args[@]}"
 
   image:
