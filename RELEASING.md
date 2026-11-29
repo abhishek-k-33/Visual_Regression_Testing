@@ -4,7 +4,7 @@ This is the checklist for publishing a new version. A release puts visual-ci in 
 
 | Where | What people use it for |
 | :--- | :--- |
-| **npm** (`visual-ci` on [npmjs.com](https://www.npmjs.com/package/visual-ci)) | `npm i -D visual-ci`, and the `npx -y visual-ci@<version> import ...` command in the pull request comment |
+| **npm** (`visual-regression-ci` on [npmjs.com](https://www.npmjs.com/package/visual-regression-ci)) | `npm i -D visual-regression-ci`, and the `npx -y visual-regression-ci@<version> import ...` command in the pull request comment |
 | **GHCR** (`ghcr.io/abhishek-k-33/visual-ci`, GitHub's container registry) | The GitHub Action pulls this ready-made Docker image instead of building it (about 45 s saved per job) |
 | **GitHub** (a release page, and the moving tag `v0`) | `uses: abhishek-k-33/Visual_Regression_Testing@v0` in other people's workflows |
 
@@ -22,7 +22,7 @@ npm has one catch: a trusted publisher can only be set up for a package that **a
 
 1. Sign up at [npmjs.com/signup](https://www.npmjs.com/signup) and confirm your email.
 2. Turn on **two-factor authentication** (2FA): your avatar → **Account** → **Two-Factor Authentication** → *Enable 2FA*. Pick an **authenticator app** or a **security key** (a hardware key, or your phone or computer's passkey). From then on, npm asks you to confirm every publish: with an authenticator app it asks for a one-time code (an **OTP**, the 6-digit number in the app); with a security key it shows a link to open in the browser, where you touch the key.
-3. Check that the name is still free: [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) should say *not found*.
+3. Check that the name is still free: [npmjs.com/package/visual-regression-ci](https://www.npmjs.com/package/visual-regression-ci) should say *not found*.
 
 ### 2. Publish 0.9.0 by hand
 
@@ -50,7 +50,7 @@ What each part does:
 - `npm test` runs the whole test suite. If any test fails, the `&&` stops here and nothing is published.
 - `npm publish --access public` uploads the package to npm. First it runs the `prepublishOnly` script, `node scripts/check-package.js`, which refuses to publish if the package would contain anything it shouldn't (only `src/` code, `README.md`, `LICENSE` and `package.json` are allowed; never `.env` files or databases), or any file that git does not track (a forgotten or git-ignored file under `src/` would otherwise be published, because npm's `files` list does not look at `.gitignore`). Then npm asks you to confirm: type the **OTP** from your authenticator app, or, with a security key, open the link it prints and touch the key.
 
-Check that it worked: [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) shows version 0.9.0, and `npm view visual-ci version` prints `0.9.0`.
+Check that it worked: [npmjs.com/package/visual-regression-ci](https://www.npmjs.com/package/visual-regression-ci) shows version 0.9.0, and `npm view visual-regression-ci version` prints `0.9.0`.
 
 > A published version can never be changed or reused, even after deleting it. If something is wrong, fix it and publish the next version (0.9.1).
 
@@ -143,7 +143,7 @@ verify ──┬── npm ────┬── release
 ```
 
 - **verify** checks that the tag (`v0.9.0`) is exactly `v` + the version in `package.json`, then runs the tests and the package check.
-- **npm** says *"visual-ci@0.9.0 is already on npm: not publishing it again."*
+- **npm** says *"visual-regression-ci@0.9.0 is already on npm: not publishing it again."*
 - **image** builds the Docker image and pushes `ghcr.io/abhishek-k-33/visual-ci:0.9.0`, `:0` and `:latest`.
 - **release** creates the GitHub release *v0.9.0* (with notes generated from the merged pull requests) and creates the tag `v0`.
 
@@ -168,7 +168,7 @@ This proves that trusted publishing works end to end (and it uses the trusted pu
    git commit -am "chore: release 0.9.1"
    ```
 
-   `npm version` changes the version in `package.json` and `package-lock.json`, then runs the `version` script (`scripts/sync-readme-version.js`), which sets every version `README.md` pins (`visual-ci@0.9.0`, `visual-ci:0.9.0`, `...Testing@v0.9.0`) to the new one. `--no-git-tag-version` stops npm from committing and tagging by itself: you commit here, and the tag comes after the merge. Push, open a pull request and merge it once CI is green.
+   `npm version` changes the version in `package.json` and `package-lock.json`, then runs the `version` script (`scripts/sync-readme-version.js`), which sets every version `README.md` pins (`visual-regression-ci@0.9.0`, `visual-ci:0.9.0`, `...Testing@v0.9.0`) to the new one. `--no-git-tag-version` stops npm from committing and tagging by itself: you commit here, and the tag comes after the merge. Push, open a pull request and merge it once CI is green.
 
 2. Tag the merged commit and push the tag:
 
@@ -177,7 +177,7 @@ This proves that trusted publishing works end to end (and it uses the trusted pu
    git tag v0.9.1 && git push origin v0.9.1
    ```
 
-3. In **Actions → Release**, the **npm** job now really publishes. Afterwards [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) shows 0.9.1 with a **provenance** badge ("Built and signed on GitHub Actions"): that proves it came from this workflow (provenance needs the repository to be public, which it is). The image `:0.9.1` is pushed, `v0` moves to the new commit, and the GitHub release *v0.9.1* appears.
+3. In **Actions → Release**, the **npm** job now really publishes. Afterwards [npmjs.com/package/visual-regression-ci](https://www.npmjs.com/package/visual-regression-ci) shows 0.9.1 with a **provenance** badge ("Built and signed on GitHub Actions"): that proves it came from this workflow (provenance needs the repository to be public, which it is). The image `:0.9.1` is pushed, `v0` moves to the new commit, and the GitHub release *v0.9.1* appears.
 
 ---
 
@@ -186,7 +186,7 @@ This proves that trusted publishing works end to end (and it uses the trusted pu
 1. Bump the version in a pull request (`npm version <x.y.z> --no-git-tag-version`, which also updates `README.md`, then commit), merge it.
 2. `git switch main && git pull && git tag v<x.y.z> && git push origin v<x.y.z>`.
 
-A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `next` (so `npm i visual-ci` still installs the last full release), gets only the image tag `:1.0.0-rc.1`, is marked as a prerelease on GitHub, and does **not** move `v1`.
+A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `next` (so `npm i visual-regression-ci` still installs the last full release), gets only the image tag `:1.0.0-rc.1`, is marked as a prerelease on GitHub, and does **not** move `v1`.
 
 **If a release job fails:** fix the cause if it was in a setting (an environment rule, npm's trusted publisher, a private package), then open the failed run and click **Re-run failed jobs**. That is the simplest retry: it runs the same tag again, and the jobs that already succeeded keep their result. Every step is safe to repeat (a published npm version is skipped, a published image is not rebuilt, an existing release is kept). If the fix needed a code change, that is a new version: bump it and tag again.
 
@@ -200,8 +200,8 @@ A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `n
 
 A release can't be undone completely: npm never lets a version number be used twice. What you can do:
 
-- **npm, the usual way: deprecate.** `npm deprecate visual-ci@0.9.1 "Broken: use 0.9.2"` keeps the version installable but shows the message to everyone who installs it. Undo with `npm deprecate visual-ci@0.9.1 ""`. Then release a fixed version.
-- **npm, only if really needed: unpublish.** `npm unpublish visual-ci@0.9.1` removes a version, but only within **72 hours** of publishing it and only if no other public package depends on it. The number `0.9.1` can **never** be published again, even after unpublishing. Unpublishing **every** version removes the package, and then nobody (you included) can publish under the name `visual-ci` for **24 hours**.
+- **npm, the usual way: deprecate.** `npm deprecate visual-regression-ci@0.9.1 "Broken: use 0.9.2"` keeps the version installable but shows the message to everyone who installs it. Undo with `npm deprecate visual-regression-ci@0.9.1 ""`. Then release a fixed version.
+- **npm, only if really needed: unpublish.** `npm unpublish visual-regression-ci@0.9.1` removes a version, but only within **72 hours** of publishing it and only if no other public package depends on it. The number `0.9.1` can **never** be published again, even after unpublishing. Unpublishing **every** version removes the package, and then nobody (you included) can publish under the name `visual-regression-ci` for **24 hours**.
 - **The Docker image:** on GitHub, your profile → **Packages** → **visual-ci** → the list of versions, find the version, then **⋯** → **Delete version**. Once it is gone, actions of that version build their image instead (a notice says so). To point `:latest` or `:0` back at an older image without deleting anything: `docker buildx imagetools create --tag ghcr.io/abhishek-k-33/visual-ci:latest ghcr.io/abhishek-k-33/visual-ci:0.9.0` (needs `docker login ghcr.io` with a token that has `write:packages`). The action itself always pulls `:<its version>` and checks it, never `:latest` or `:0`, so those tags only matter to people who pull them by hand.
 - **The GitHub release:** edit it and tick *Set as a pre-release*, or delete it (the tag stays).
 - **The moving tag `v0`:** point it back at the previous release's commit by hand: `git fetch --tags && git tag -f v0 v0.9.0 && git push -f origin v0`. The workflow never moves it backwards by itself.

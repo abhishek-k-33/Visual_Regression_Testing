@@ -30,7 +30,7 @@ afterAll(() => {
 
 describe('npm package contents (npm pack --dry-run)', () => {
   it('is visual-ci at the package.json version', () => {
-    expect(packed.name).toBe('visual-ci');
+    expect(packed.name).toBe('visual-regression-ci');
     expect(packed.version).toBe(pkg.version);
   });
 
@@ -95,8 +95,8 @@ describe('npm package contents (npm pack --dry-run)', () => {
 
 describe('package.json for npm', () => {
   it('name, bin and the files whitelist', () => {
-    expect(pkg.name).toBe('visual-ci');
-    expect(pkg.bin).toEqual({ 'visual-ci': './src/cli/index.js' });
+    expect(pkg.name).toBe('visual-regression-ci');
+    expect(pkg.bin).toEqual({ 'visual-ci': 'src/cli/index.js' });
     // An extension allowlist: "src/" would also ship any untracked file under src/ (.env, databases...).
     expect(pkg.files).toEqual(['src/**/*.js', 'src/**/*.ejs', 'src/**/*.css', '!src/**/*.test.js', 'README.md', 'LICENSE']);
     expect(pkg.scripts.prepublishOnly).toBe('node scripts/check-package.js');
@@ -122,8 +122,8 @@ describe('package.json for npm', () => {
 
   it('package-lock.json carries the same name and engines', () => {
     const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
-    expect(lock.name).toBe('visual-ci');
-    expect(lock.packages[''].name).toBe('visual-ci');
+    expect(lock.name).toBe('visual-regression-ci');
+    expect(lock.packages[''].name).toBe('visual-regression-ci');
     expect(lock.packages[''].engines).toEqual(pkg.engines);
   });
 
@@ -196,7 +196,7 @@ describe('stray files under src/ are never published', () => {
   it('prepublishOnly (scripts/check-package.js) passes for the real package', async () => {
     const { code, out } = await exec(process.execPath, [CHECK], process.cwd());
     expect(code, out).toBe(0);
-    expect(out).toContain(`Package contents OK: ${files.size} files in visual-ci@${pkg.version}.`);
+    expect(out).toContain(`Package contents OK: ${files.size} files in visual-regression-ci@${pkg.version}.`);
   }, 60000);
 
   it('and refuses to publish when "files" lets them in again (e.g. back to "src/")', async () => {
@@ -204,7 +204,7 @@ describe('stray files under src/ are never published', () => {
     try {
       const { code, out } = await exec(process.execPath, [CHECK, dir], process.cwd());
       expect(code).toBe(1);
-      expect(out).toContain('Not publishing visual-ci@');
+      expect(out).toContain('Not publishing visual-regression-ci@');
       for (const stray of ['src/server/.env', 'src/cli/.env.local', 'src/data.sqlite', 'src/data.sqlite-wal', 'src/server/key.pem',
         'src/cli/index.js~', 'src/coverage/lcov.info', 'src/cli/capture.test.js', 'src/notes.md']) {
         expect(out, stray).toContain(`  - ${stray}: `);

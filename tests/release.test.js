@@ -138,7 +138,7 @@ function createSandbox({ version = pkg.version } = {}) {
   fs.writeFileSync(path.join(sb.bin, 'gh'), FAKE_GH, { mode: 0o755 });
   fs.writeFileSync(path.join(sb.bin, 'docker'), FAKE_DOCKER, { mode: 0o755 });
   fs.writeFileSync(sb.npmVersion, '11.6.2\n');
-  fs.writeFileSync(path.join(sb.work, 'package.json'), JSON.stringify({ name: 'visual-ci', version }, null, 2));
+  fs.writeFileSync(path.join(sb.work, 'package.json'), JSON.stringify({ name: 'visual-regression-ci', version }, null, 2));
   return sb;
 }
 
@@ -598,12 +598,12 @@ describe('publishing to npm (npm job)', { timeout: 30000 }, () => {
   it('skips a version that is already on npm (0.9.0, published by hand), and the job still succeeds', async () => {
     const r = await run('0.9.0', { view: { found: '0.9.0' } });
     expect(r.code, r.out).toBe(0);
-    expect(r.calls).toEqual(['npm view visual-ci@0.9.0 version']);
-    expect(r.stdout).toContain('::notice title=release::visual-ci@0.9.0 is already on npm: not publishing it again.');
+    expect(r.calls).toEqual(['npm view visual-regression-ci@0.9.0 version']);
+    expect(r.stdout).toContain('::notice title=release::visual-regression-ci@0.9.0 is already on npm: not publishing it again.');
   });
 
   // What npm 10 and 11 really answer for a version that does not exist (of a package that does).
-  const NO_MATCH = 'npm error code E404\nnpm error 404 No match found for version 0.9.1\nnpm error 404\nnpm error 404  \'visual-ci@0.9.1\' is not in this registry.';
+  const NO_MATCH = 'npm error code E404\nnpm error 404 No match found for version 0.9.1\nnpm error 404\nnpm error 404  \'visual-regression-ci@0.9.1\' is not in this registry.';
 
   it('publishes a new version of a package that exists (npm view: E404 No match found for version): --access public, verbose', async () => {
     const r = await run('0.9.1', { view: { error: NO_MATCH } });
@@ -632,7 +632,7 @@ describe('publishing to npm (npm job)', { timeout: 30000 }, () => {
   it('fails (and publishes nothing) when it cannot tell whether the version exists', async () => {
     const r = await run('0.9.1', { view: { error: 'npm error code ETIMEDOUT\nnpm error network request failed' } });
     expect(r.code).toBe(1);
-    expect(r.stdout).toContain('::error title=release::could not check whether visual-ci@0.9.1 is on npm');
+    expect(r.stdout).toContain('::error title=release::could not check whether visual-regression-ci@0.9.1 is on npm');
     expect(r.published).toEqual([]);
   });
 
@@ -640,8 +640,8 @@ describe('publishing to npm (npm job)', { timeout: 30000 }, () => {
     const r = await run('0.9.1', { dryRun, view: { error: NO_MATCH } });
     expect(r.code, r.out).toBe(0);
     expect(r.published).toEqual([]);
-    expect(r.calls).toEqual(['npm view visual-ci@0.9.1 version', 'npm pack --dry-run']);
-    expect(r.stdout).toContain('Dry run: would run npm publish --access public --loglevel verbose for visual-ci@0.9.1.');
+    expect(r.calls).toEqual(['npm view visual-regression-ci@0.9.1 version', 'npm pack --dry-run']);
+    expect(r.stdout).toContain('Dry run: would run npm publish --access public --loglevel verbose for visual-regression-ci@0.9.1.');
   });
 
   it('never has a token in its environment', async () => {
@@ -1086,7 +1086,7 @@ describe('RELEASING.md', () => {
     expect(doc).not.toMatch(/replace `0\.9\.0` with `0\.9\.1`/);
     expect(doc).toMatch(/\*\*Re-run failed jobs\*\*/);
     expect(doc).toMatch(/^## Rolling back$/m);
-    expect(doc).toContain('npm deprecate visual-ci@0.9.1');
+    expect(doc).toContain('npm deprecate visual-regression-ci@0.9.1');
     expect(doc).toMatch(/within \*\*72 hours\*\*/);
     expect(doc).toMatch(/can \*\*never\*\* be published again/);
     expect(doc).toMatch(/for \*\*24 hours\*\*/);

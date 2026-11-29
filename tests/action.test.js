@@ -705,7 +705,7 @@ describe('README documents the action', () => {
 
   it('installs from npm, and never tells anyone to run an unpinned `npx visual-ci` where it is not installed', () => {
     const install = readme.slice(readme.indexOf('### Install as a package'), readme.indexOf('### Installation (from a checkout'));
-    expect(install).toMatch(/^npm i -D visual-ci$/m);
+    expect(install).toMatch(/^npm i -D visual-regression-ci$/m);
     expect(install).toMatch(/^npx visual-ci install-browsers\b/m);
     expect(install).toMatch(/\*\*0\.9\.x is a pre-1\.0 release\.\*\*/);
     expect(readme).not.toMatch(/Not on npm yet|not published yet|github:abhishek-k-33\/Visual_Regression_Testing/);
@@ -716,11 +716,11 @@ describe('README documents the action', () => {
     expect(outside.length).toBeGreaterThan(0);
     for (const line of outside) expect(line, line).toMatch(/installed/);
     expect(fs.readFileSync('src/server/public/js/import-upload.js', 'utf8')).not.toMatch(/npx (-y )?visual-ci\b/);
-    expect(readme).toContain(`npx -y visual-ci@${PKG_VERSION} import`);
+    expect(readme).toContain(`npx -y visual-regression-ci@${PKG_VERSION} import`);
   });
 
   it('every pinned version in the README is the package.json version (bump it with each release)', () => {
-    const pins = [...readme.matchAll(/visual-ci[@:](\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g)].map((m) => m[1]);
+    const pins = [...readme.matchAll(/(?:visual-regression-ci@|visual-ci:)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g)].map((m) => m[1]);
     const tags = [...readme.matchAll(/(?:@|#)v(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]);
     expect(pins.length).toBeGreaterThanOrEqual(4);
     const stale = [...pins, ...tags].filter((v) => v !== PKG_VERSION);
@@ -1886,7 +1886,7 @@ describe('the pull request comment, step by step (canned results)', { timeout: 6
     expect(body).toContain('### ❌ Visual CI found visual changes');
     expect(body).toContain('| 🔴 Changed | ``/pri`ci\\|ng`` | `mobile` | 4.44% |');
     expect(body).toContain('[Artifact `visual-regression-diffs`](https://github.com/o/r/actions/runs/4242/artifacts/9001)');
-    expect(body).toContain(`gh run download 4242 -R o/r -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-ci@${PKG_VERSION} import vrt-4242`);
+    expect(body).toContain(`gh run download 4242 -R o/r -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-regression-ci@${PKG_VERSION} import vrt-4242`);
     expect(body).toContain('commit `feedfac`'); // the PR head, not GITHUB_SHA (0123456...)
     expect(body).not.toContain('0123456');
     expect(r.outputs).toMatchObject({ 'comment-url': 'https://github.com/o/r/pull/17#issuecomment-777', 'comment-action': 'created', status: 'failed', 'exit-code': '1' });
@@ -1914,7 +1914,7 @@ describe('the pull request comment, step by step (canned results)', { timeout: 6
     withRunFolder();
     const r = await go({}, { env: DIFF_ENV() });
     const body = r.results.comment.calls.create[0].body;
-    expect(body).toContain('&& npx -y visual-ci@0.9.42 import vrt-4242');
+    expect(body).toContain('&& npx -y visual-regression-ci@0.9.42 import vrt-4242');
     expect(body).not.toMatch(/npx (-y )?(-p \S+ )?visual-ci(?!@\d)/); // never unpinned
     // The comment step loads prComment.js from the copy, which carries that package.json.
     expect(fs.readFileSync(path.join(runner.temp, 'visual-ci-scripts', 'package.json'), 'utf8')).toContain('"version": "0.9.42"');
@@ -2155,7 +2155,7 @@ describe.skipIf(!HOST_BROWSERS)('the whole action against a real page (fake dock
     const body = r.results.comment.calls.create[0].body;
     expect(body).toContain('1 snapshot: 1 changed, 0 passed.');
     expect(body).toMatch(/^\| 🔴 Changed \| `\/` \| `desktop` \| \d+\.\d\d% \|$/m);
-    expect(body).toContain(`-n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-ci@${PKG_VERSION} import vrt-4242`);
+    expect(body).toContain(`-n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-regression-ci@${PKG_VERSION} import vrt-4242`);
     expect(r.results['Set the result'].code).toBe(1);
   });
 
