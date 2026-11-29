@@ -962,9 +962,9 @@ describe('the GitHub release and the major tag (release job)', { timeout: 30000 
 // ─── The version and the image source hash ───────────────────────────────────
 
 describe('the version', () => {
-  it('is a release version (0.9.x until 1.0.0), the same in package.json and package-lock.json', () => {
+  it('is a release version (1.x), the same in package.json and package-lock.json', () => {
     expect(pkg.version).toMatch(RELEASE_VERSION);
-    expect(pkg.version.startsWith('0.9.')).toBe(true); // TODO(A6): 1.0.0
+    expect(pkg.version.startsWith('1.')).toBe(true);
     expect(lock.version).toBe(pkg.version);
     expect(lock.packages[''].version).toBe(pkg.version);
   });
