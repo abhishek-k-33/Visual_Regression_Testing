@@ -13,7 +13,12 @@ import {
 
 const CLI = path.resolve('src/cli/index.js');
 const PKG_VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
-const EXPECTED_REF = `v${PKG_VERSION.split('.')[0]}`;
+/** The ref the workflow should pin, worked out independently of actionRef(): the exact tag for a prerelease, else v<major>. */
+function expectedRef(version) {
+  const [, major, prerelease] = version.match(/^(\d+)\.\d+\.\d+(-.+)?$/);
+  return prerelease ? `v${version}` : `v${major}`;
+}
+const EXPECTED_REF = expectedRef(PKG_VERSION);
 
 let dir;
 beforeEach(() => {
@@ -117,7 +122,6 @@ describe('visual-ci init (non-interactive, the real CLI)', { timeout: 30000 }, (
 
     const action = actionStep(wf);
     expect(action.uses).toBe(`abhishek-k-33/Visual_Regression_Testing@${EXPECTED_REF}`);
-    expect(action.uses).toBe('abhishek-k-33/Visual_Regression_Testing@v0'); // while the version is 0.x
     expect(action.with['base-url']).toBe(config.baseUrl);
     expect(action.with['wait-on']).toBe(action.with['base-url']);
     expect(action.with).not.toHaveProperty('config'); // the default path
@@ -441,6 +445,19 @@ describe('the action ref follows the package version', () => {
 
   it('this package version gives the ref the workflow uses', () => {
     expect(actionRef(PKG_VERSION)).toBe(EXPECTED_REF);
+  });
+
+  // The suite must keep passing when the release bumps the version (0.9.1 -> 1.0.0-rc.1 -> 1.0.0).
+  it.each([
+    ['0.9.1', 'v0'],
+    ['1.0.0-rc.1', 'v1.0.0-rc.1'],
+    ['1.0.0', 'v1']
+  ])('with the version injected as %s the workflow pins @%s (and the test helper agrees)', async (version, ref) => {
+    expect(expectedRef(version)).toBe(ref);
+    expect(actionRef(version)).toBe(ref);
+    const result = await interactive([], { options: { yes: true }, version });
+    expect(result.code).toBe(0);
+    expect(actionStep(readWorkflow()).uses).toBe(`abhishek-k-33/Visual_Regression_Testing@${ref}`);
   });
 
   it('with version 1.x the workflow uses @v1', async () => {
