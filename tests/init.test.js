@@ -117,7 +117,7 @@ describe('visual-ci init (non-interactive, the real CLI)', { timeout: 30000 }, (
     expect(wf.jobs.visual['runs-on']).toBe('ubuntu-latest');
 
     const s = steps(wf);
-    expect(s[0]).toEqual({ uses: 'actions/checkout@v4', with: { 'persist-credentials': false } });
+    expect(s[0]).toEqual({ uses: 'actions/checkout@v7', with: { 'persist-credentials': false } });
     expect(s[1]).toEqual({ uses: 'actions/setup-node@v4', with: { 'node-version': 22 } });
     expect(s[2]).toEqual({ run: 'npm ci' });
     expect(startStep(wf).env).toEqual({ START_COMMAND: 'npm run serve' });

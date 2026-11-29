@@ -132,7 +132,7 @@ describe('action.yml: structure', () => {
 
   it('the comment step: github-script with the github-token input, on pull requests only, never failing the action', () => {
     const step = stepById('comment');
-    expect(step.uses).toBe('actions/github-script@v8');
+    expect(step.uses).toBe('actions/github-script@v9');
     expect(step.if).toBe("${{ !cancelled() && inputs.comment == 'true' && github.event_name == 'pull_request' }}");
     expect(step['continue-on-error']).toBe(true);
     expect(step.with['github-token']).toBe('${{ inputs.github-token }}');
@@ -237,8 +237,8 @@ describe('action.yml: structure', () => {
       ...steps.filter((s) => s.uses).map((s) => s.uses),
       ...allWorkflows().flatMap(([, wf]) => Object.values(wf.jobs).flatMap((j) => (j.steps || []).filter((s) => s.uses && s.uses !== './').map((s) => s.uses)))
     ];
-    expect(uses).toContain('actions/github-script@v8');
-    expect(uses).toContain('actions/upload-artifact@v6');
+    expect(uses).toContain('actions/github-script@v9');
+    expect(uses).toContain('actions/upload-artifact@v7');
     for (const ref of uses) expect(ref).toMatch(PINNED);
   });
 
@@ -349,7 +349,7 @@ describe('visual-ci.yml dogfoods the action', () => {
       'runs-on': 'ubuntu-latest',
       strategy: { 'fail-fast': false, matrix: { node: [22, 24] } },
       steps: [
-        { name: 'Checkout Repository', uses: 'actions/checkout@v4' },
+        { name: 'Checkout Repository', uses: 'actions/checkout@v7' },
         { name: 'Setup Node.js ${{ matrix.node }}', uses: 'actions/setup-node@v4', with: { 'node-version': '${{ matrix.node }}', cache: 'npm' } },
         { name: 'Install Node Dependencies', run: 'npm ci' },
         { name: 'Install Playwright Chromium', run: 'npx playwright install --with-deps chromium' },
@@ -360,9 +360,9 @@ describe('visual-ci.yml dogfoods the action', () => {
 
   it('checks out without persisted credentials, starts the demo site, then uses ./ with base-url and wait-on', () => {
     const names = job.steps.map((s) => s.uses || s.name);
-    expect(names.indexOf('actions/checkout@v4')).toBeLessThan(names.indexOf('Start Demo Site'));
+    expect(names.indexOf('actions/checkout@v7')).toBeLessThan(names.indexOf('Start Demo Site'));
     expect(names.indexOf('Start Demo Site')).toBeLessThan(names.indexOf('./'));
-    expect(job.steps.find((s) => s.uses === 'actions/checkout@v4').with).toEqual({ 'persist-credentials': false });
+    expect(job.steps.find((s) => s.uses === 'actions/checkout@v7').with).toEqual({ 'persist-credentials': false });
     const start = job.steps.find((s) => s.name === 'Start Demo Site');
     expect(start.run.trim()).toMatch(/^node scripts\/serve-demo\.js .*&$/); // in the background
     const check = job.steps.find((s) => s.uses === './');
@@ -429,7 +429,7 @@ describe('action-selftest.yml proves the failure paths on a real runner', () => 
 
   it('can never change committed baselines: strict compare, no credentials, and a check at the end', () => {
     for (const [name, job] of Object.entries(selftest.jobs)) {
-      const checkout = job.steps.find((s) => s.uses === 'actions/checkout@v4');
+      const checkout = job.steps.find((s) => s.uses === 'actions/checkout@v7');
       expect(checkout.with, name).toEqual({ 'persist-credentials': false });
       const use = actionStep(job);
       expect(use.with.strict ?? 'true', name).toBe('true');

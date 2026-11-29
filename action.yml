@@ -394,7 +394,7 @@ runs:
     - name: Read the visual-ci result
       id: parse
       if: ${{ !cancelled() && steps.validate.outcome == 'success' }}
-      uses: actions/github-script@v8
+      uses: actions/github-script@v9
       env:
         # The read-only copy (see the image step). Without it the container never ran, so the
         # action folder is untouched. (Inside this step GITHUB_ACTION_PATH is github-script's own.)
@@ -415,7 +415,7 @@ runs:
     - name: Upload the run folder
       id: upload
       if: ${{ !cancelled() && steps.parse.outputs.upload == 'true' }}
-      uses: actions/upload-artifact@v6
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.artifact-name }}
         # Only this run's folder. After a finished comparison run.json is at the zip root,
@@ -465,7 +465,7 @@ runs:
       id: comment
       if: ${{ !cancelled() && inputs.comment == 'true' && github.event_name == 'pull_request' }}
       continue-on-error: true
-      uses: actions/github-script@v8
+      uses: actions/github-script@v9
       env:
         VISUAL_CI_ACTION_PATH: ${{ steps.image.outputs.scripts || github.action_path }}
         VISUAL_CI_COMMENT_ID: ${{ inputs.comment-id }}
