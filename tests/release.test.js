@@ -195,8 +195,12 @@ describe('release.yml: triggers, jobs and permissions', () => {
     });
   });
 
-  it('never runs two releases at once, and never cancels one half-way', () => {
-    expect(release.concurrency).toEqual({ group: 'release', 'cancel-in-progress': false });
+  it('never runs two releases at once, and never cancels one half-way; dry runs queue separately', () => {
+    expect(release.concurrency['cancel-in-progress']).toBe(false);
+    const group = (event, dryRun) => interpolate(release.concurrency.group, { github: { event_name: event }, inputs: { 'dry-run': dryRun } });
+    expect(group('push', null)).toBe('release');
+    expect(group('workflow_dispatch', false)).toBe('release'); // a manual real release
+    expect(group('workflow_dispatch', true)).toBe('release-dry-run'); // can't push out a pending real release
   });
 
   it('has the job graph verify -> (npm, image) -> release', () => {

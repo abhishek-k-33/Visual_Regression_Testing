@@ -840,7 +840,7 @@ verify ──┬── npm ────┬── release
 - **release** (`contents: write`): creates the GitHub release with generated notes (`--prerelease` for prereleases, `--latest=false` when a newer release exists; an existing release is left alone) and moves the major tag (`v0`, later `v1`) to the tag's commit through the REST API, again only for the newest full release of that major version.
 - The npm and image jobs of a real release run in the GitHub environment `release`, which only `v*` tags may use; npm's trusted publisher names that environment (see [RELEASING.md](RELEASING.md)).
 
-`concurrency: release` runs one release at a time and never cancels one. **Actions → Release → Run workflow** is a dry run by default (`dry-run: true`): every check and the image build run, but nothing is published, pushed or tagged. `tests/release.test.js` checks the workflow and runs its scripts against fake `npm` and `gh` commands.
+The concurrency group `release` runs one release at a time and never cancels one; dry runs queue in their own group (`release-dry-run`), so they can never push out a waiting real release. **Actions → Release → Run workflow** is a dry run by default (`dry-run: true`): every check and the image build run, but nothing is published, pushed or tagged. `tests/release.test.js` checks the workflow and runs its scripts against fake `npm` and `gh` commands.
 
 ### Live demo on GitHub Pages (`.github/workflows/pages.yml`)
 

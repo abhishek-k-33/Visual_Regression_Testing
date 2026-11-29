@@ -38,9 +38,11 @@ on:
         required: false
         default: true
 
-# One release at a time, never cancelled half-way (a second one waits).
+# One release at a time, never cancelled half-way (a second one waits). Dry runs have
+# their own group: GitHub keeps only one pending run per group, so a dry run started
+# while a release runs could otherwise replace a real release that is waiting.
 concurrency:
-  group: release
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run && 'release-dry-run' || 'release' }}
   cancel-in-progress: false
 
 permissions:
