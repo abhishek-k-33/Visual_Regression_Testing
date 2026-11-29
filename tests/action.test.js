@@ -343,13 +343,14 @@ describe('visual-ci.yml dogfoods the action', () => {
     expect(check.with['github-token']).toBeUndefined(); // the job token, as github-actions[bot]
   });
 
-  it('keeps the unit test job unchanged', () => {
+  it('keeps the unit test job unchanged, on Node 22 (the minimum) and 24 (what the release uses)', () => {
     expect(workflow.jobs['unit-tests']).toEqual({
       name: 'Unit & Integration Tests',
       'runs-on': 'ubuntu-latest',
+      strategy: { 'fail-fast': false, matrix: { node: [22, 24] } },
       steps: [
         { name: 'Checkout Repository', uses: 'actions/checkout@v4' },
-        { name: 'Setup Node.js 22', uses: 'actions/setup-node@v4', with: { 'node-version': 22, cache: 'npm' } },
+        { name: 'Setup Node.js ${{ matrix.node }}', uses: 'actions/setup-node@v4', with: { 'node-version': '${{ matrix.node }}', cache: 'npm' } },
         { name: 'Install Node Dependencies', run: 'npm ci' },
         { name: 'Install Playwright Chromium', run: 'npx playwright install --with-deps chromium' },
         { name: 'Run Test Suite', run: 'npm test' }

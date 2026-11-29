@@ -649,13 +649,15 @@ function moveIntoRuns(out, finalDir, runsDir) {
   } catch (err) {
     if (err.code !== 'EXDEV') throw err;
   }
+  // Copy into a new folder INSIDE the temp folder: copying onto the (existing) temp folder
+  // itself fails with EEXIST on Node.js 24 when errorOnExist is set.
   const tmp = fs.mkdtempSync(path.join(runsDir, STAGING_PREFIX));
+  const copy = path.join(tmp, 'run');
   try {
-    fs.cpSync(out, tmp, { recursive: true, errorOnExist: true, force: false });
-    fs.renameSync(tmp, finalDir);
-  } catch (err) {
+    fs.cpSync(out, copy, { recursive: true, errorOnExist: true, force: false });
+    fs.renameSync(copy, finalDir);
+  } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
-    throw err;
   }
 }
 
