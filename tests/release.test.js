@@ -223,10 +223,12 @@ describe('release.yml: triggers, jobs and permissions', () => {
     }
   });
 
-  it('checks out without persisted credentials, and the release job not at all', () => {
-    for (const job of [verify, npm, image]) {
-      expect(job.steps[0]).toEqual({ name: 'Checkout Repository', uses: 'actions/checkout@v6', with: { 'persist-credentials': false } });
+  it('checks out without persisted credentials (verify with the full history, for the main check), and the release job not at all', () => {
+    for (const job of [npm, image]) {
+      expect(job.steps[0]).toMatchObject({ name: 'Checkout Repository', with: { 'persist-credentials': false } });
+      expect(job.steps[0].uses).toMatch(/^actions\/checkout@/);
     }
+    expect(verify.steps[0]).toMatchObject({ name: 'Checkout Repository', with: { 'persist-credentials': false, 'fetch-depth': 0 } });
     expect(releaseJob.steps.some((s) => s.uses?.startsWith('actions/checkout'))).toBe(false);
   });
 
@@ -240,10 +242,28 @@ describe('release.yml: triggers, jobs and permissions', () => {
   });
 });
 
+describe('release.yml: the release environment', () => {
+  const ENV = "${{ needs.verify.outputs.dry-run == 'false' && 'release' || '' }}";
+
+  it('runs the npm and image jobs in the environment "release" (only v* tags may deploy to it), except in a dry run', () => {
+    expect(npm.environment).toBe(ENV);
+    expect(image.environment).toBe(ENV);
+    expect(interpolate(ENV, contextFor({ verifyOutputs: verified(pkg.version) }))).toBe('release');
+    for (const dryRun of ['true', '', 'yes']) {
+      expect(interpolate(ENV, contextFor({ verifyOutputs: { ...verified(pkg.version), 'dry-run': dryRun } }))).toBe('');
+    }
+  });
+
+  it('verify and release need no environment', () => {
+    expect(verify.environment).toBeUndefined();
+    expect(releaseJob.environment).toBeUndefined();
+  });
+});
+
 describe('release.yml: the verify job', () => {
   it('checks the tag first, then installs, runs the whole test suite and checks the package', () => {
     expect(verify.steps.map((s) => s.id || s.name)).toEqual([
-      'Checkout Repository', 'Setup Node.js 24', 'version', 'Install Node Dependencies',
+      'Checkout Repository', 'Setup Node.js 24', 'version', 'The Tagged Commit Is on main', 'Install Node Dependencies',
       'Install Playwright Chromium', 'Run Test Suite', 'Check the Package Contents'
     ]);
     expect(step(verify, 'Install Node Dependencies').run).toBe('npm ci');
@@ -409,6 +429,70 @@ describe('the tag guard (verify job)', { timeout: 30000 }, () => {
     const r = await run('0.9.0', { refName: 'v0.9.0$(touch pwned)' });
     expect(r.code).toBe(1);
     expect(fs.existsSync(path.join(sb.work, 'pwned'))).toBe(false);
+  });
+});
+
+describe('the tagged commit must be on main (verify job)', { timeout: 30000 }, () => {
+  let sb;
+  let origin;
+  let shas;
+  const git = (cwd, ...args) => exec('git', args, { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.com' } });
+  const ancestry = step(verify, 'The Tagged Commit Is on main');
+
+  beforeEach(async () => {
+    sb = createSandbox();
+    // "origin": main with two commits, and a branch with one more that was never merged.
+    origin = path.join(sb.root, 'origin');
+    fs.mkdirSync(origin);
+    await git(origin, 'init', '-q', '-b', 'main');
+    shas = {};
+    for (const name of ['first', 'second']) {
+      fs.writeFileSync(path.join(origin, name), name);
+      await git(origin, 'add', name);
+      await git(origin, 'commit', '-q', '-m', name);
+      shas[name] = (await git(origin, 'rev-parse', 'HEAD')).stdout.trim();
+    }
+    await git(origin, 'switch', '-q', '-c', 'feature');
+    fs.writeFileSync(path.join(origin, 'unmerged'), 'x');
+    await git(origin, 'add', 'unmerged');
+    await git(origin, 'commit', '-q', '-m', 'unmerged');
+    shas.unmerged = (await git(origin, 'rev-parse', 'HEAD')).stdout.trim();
+    await git(origin, 'switch', '-q', 'main');
+    // The job's checkout: a clone at the tagged commit.
+    fs.rmSync(sb.work, { recursive: true });
+    await git(sb.root, 'clone', '-q', '--no-checkout', origin, sb.work);
+    await git(sb.work, 'fetch', '-q', 'origin', 'feature');
+  });
+  afterEach(() => sb.cleanup());
+
+  const run = (sha, dryRun = 'false') => runStep(sb, ancestry, contextFor({ steps: { version: { outputs: { 'dry-run': dryRun } } } }), {
+    GITHUB_SHA: sha,
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1'
+  });
+
+  it('passes for a commit on main (also an older one)', async () => {
+    for (const sha of [shas.second, shas.first]) {
+      const r = await run(sha);
+      expect(r.code, r.out).toBe(0);
+      expect(r.stdout).toContain('is on main');
+    }
+  });
+
+  it('fails for a tag on a commit that is not on main', async () => {
+    const r = await run(shas.unmerged);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toContain(`::error title=release::the tagged commit ${shas.unmerged} is not on main`);
+  });
+
+  it('a dry run skips the check with a notice', async () => {
+    const r = await run(shas.unmerged, 'true');
+    expect(r.code, r.out).toBe(0);
+    expect(r.stdout).toContain('::notice title=release::Dry run: not checking that');
+  });
+
+  it('gets the dry-run flag from the guard step', () => {
+    expect(ancestry.env).toEqual({ DRY_RUN: '${{ steps.version.outputs.dry-run }}' });
   });
 });
 
@@ -709,6 +793,20 @@ describe('RELEASING.md', () => {
     expect(doc).toContain('git tag v0.9.1 && git push origin v0.9.1');
     expect(doc).toMatch(/Change visibility/);
     expect(doc).toContain('ENEEDAUTH');
+  });
+
+  it('the trusted publisher names the environment "release", which the user creates (clicks or gh api), plus a tag ruleset', () => {
+    expect(doc).toMatch(/\| Environment name \| `release` \|/);
+    expect(doc).not.toMatch(/leave it empty/i);
+    expect(doc).toMatch(/^### \d+\. Create the `release` environment/m);
+    expect(doc).toContain('Settings** → **Environments** → **New environment**');
+    expect(doc).toContain('gh api -X PUT repos/abhishek-k-33/Visual_Regression_Testing/environments/release --input -');
+    expect(doc).toContain('{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}');
+    expect(doc).toContain("gh api -X POST repos/abhishek-k-33/Visual_Regression_Testing/environments/release/deployment-branch-policies -f name='v*' -f type=tag");
+    expect(doc).toContain('gh api -X POST repos/abhishek-k-33/Visual_Regression_Testing/rulesets --input -');
+    expect(doc).toContain('"include": ["refs/tags/v*.*.*"]');
+    expect(doc).toMatch(/Rulesets\*\* → \*\*New ruleset\*\* → \*\*New tag ruleset/);
+    expect(doc).toMatch(/is not on main/);
   });
 
   it('the first ever run of the workflow is a dry run on main, before any real tag', () => {

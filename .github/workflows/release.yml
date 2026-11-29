@@ -57,10 +57,12 @@ jobs:
       dry-run: ${{ steps.version.outputs.dry-run }}
 
     steps:
+      # The full history, so the main check below can see whether the tag is on main.
       - name: Checkout Repository
         uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v6
@@ -124,6 +126,23 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Release $tag (version $version, major $major, prerelease $prerelease, dry run $dry_run)."
 
+      # Only merged code is released: a tag on a commit of an unmerged branch fails here.
+      - name: The Tagged Commit Is on main
+        env:
+          DRY_RUN: ${{ steps.version.outputs.dry-run }}
+        run: |
+          if [ "$DRY_RUN" != false ]; then
+            echo "::notice title=release::Dry run: not checking that $GITHUB_SHA is on main."
+            exit 0
+          fi
+          git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "$GITHUB_SHA is on main."
+          else
+            echo "::error title=release::the tagged commit $GITHUB_SHA is not on main: merge it first, then tag the merged commit."
+            exit 1
+          fi
+
       - name: Install Node Dependencies
         run: npm ci
 
@@ -141,6 +160,10 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The environment "release" only accepts v* tags (its deployment policy), and npm's
+    # trusted publisher names it, so only this job on a release tag can publish. A dry
+    # run uses no environment: npm would refuse its OIDC token.
+    environment: ${{ needs.verify.outputs.dry-run == 'false' && 'release' || '' }}
     # id-token: write lets npm get a short-lived OIDC token for this workflow: no npm
     # token is stored or used anywhere.
     permissions:
@@ -221,6 +244,7 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: ${{ needs.verify.outputs.dry-run == 'false' && 'release' || '' }}
     permissions:
       contents: read
       packages: write

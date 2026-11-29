@@ -61,17 +61,57 @@ On [npmjs.com](https://www.npmjs.com): open the package **visual-ci** → **Sett
 | Organization or user | `abhishek-k-33` |
 | Repository | `Visual_Regression_Testing` |
 | Workflow filename | `release.yml` |
-| Environment name | *(leave empty)* |
+| Environment name | `release` |
 
 Save it. The values must match exactly (upper and lower case too): npm compares them with the workflow run that asks to publish.
 
-> **Do step 8 within 2 days.** A new trusted-publisher setting has to be used by a real publish within about two days, or npm drops it and you have to add it again.
+The environment matters: it is a GitHub setting (created in step 5) that only release tags (`v*`) may use. Without it, `release.yml` run from any branch or any tag (for example an edited copy on a branch) could publish. With it, npm only accepts the job that runs in the `release` environment, and GitHub only lets a `v*` tag run there.
+
+> **Do step 9 within 2 days.** A new trusted-publisher setting has to be used by a real publish within about two days, or npm drops it and you have to add it again.
 
 ### 4. Lock down publishing
 
 Still in the package **Settings** → **Publishing access**, choose **Require two-factor authentication and disallow tokens** and save. Now nobody can publish with a stolen npm token: only you by hand (with your OTP) and the trusted `release.yml` workflow.
 
-### 5. Dry run first
+### 5. Create the `release` environment on GitHub
+
+An **environment** is a named set of rules that a workflow job must pass before it runs. The npm and image jobs of `release.yml` run in the environment `release`, and this step allows only tags that start with `v` to use it.
+
+**By clicking:** the repository on GitHub → **Settings** → **Environments** → **New environment**, name it `release`, then **Configure environment**:
+
+1. Under **Deployment branches and tags**, choose **Selected branches and tags**.
+2. **Add deployment branch or tag rule** → *Ref type*: **Tag** → *Name pattern*: `v*` → **Add rule**.
+3. Leave the rest as it is (no secrets are needed). Optional: tick **Required reviewers** and add yourself; then every release waits until you click *Approve* in the run.
+
+**Or with the GitHub CLI** (same result: the first call creates the environment with "selected branches and tags", the second adds the tag rule):
+
+```bash
+gh api -X PUT repos/abhishek-k-33/Visual_Regression_Testing/environments/release --input - <<'JSON'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+gh api -X POST repos/abhishek-k-33/Visual_Regression_Testing/environments/release/deployment-branch-policies -f name='v*' -f type=tag
+```
+
+Check it: `gh api repos/abhishek-k-33/Visual_Regression_Testing/environments/release/deployment-branch-policies --jq '.branch_policies[] | [.name, .type]'` prints `["v*","tag"]`.
+
+**Recommended, a tag ruleset:** it stops anyone but a repository admin from creating, moving or deleting version tags such as `v1.2.3` (the moving tags `v0`/`v1` are not covered: the workflow moves those). Settings → **Rules** → **Rulesets** → **New ruleset** → **New tag ruleset**: name `release tags`, *Enforcement status* **Active**, *Bypass list* → **Add bypass** → **Repository admin**, *Target tags* → **Add target** → **Include by pattern** → `v*.*.*`, and under *Rules* tick **Restrict creations**, **Restrict updates** and **Restrict deletions**. Then **Create**. Or:
+
+```bash
+gh api -X POST repos/abhishek-k-33/Visual_Regression_Testing/rulesets --input - <<'JSON'
+{
+  "name": "release tags",
+  "target": "tag",
+  "enforcement": "active",
+  "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}],
+  "conditions": {"ref_name": {"include": ["refs/tags/v*.*.*"], "exclude": []}},
+  "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}]
+}
+JSON
+```
+
+(`actor_id` 5 is the *Admin* repository role.) The release workflow also refuses a tag whose commit is not on `main`.
+
+### 6. Dry run first
 
 The very first run of the release workflow must not be a real one. After the pull request that adds `release.yml` is merged:
 
@@ -81,7 +121,7 @@ The very first run of the release workflow must not be a real one. After the pul
 
 A dry run does every check (tag guard, tests, package check, npm's view of the version) and builds the Docker image, but publishes nothing to npm, pushes nothing to GHCR and creates no release or tag. If a job is red, fix the cause in a pull request and run the dry run again before you push any tag.
 
-### 6. Push the tag v0.9.0
+### 7. Push the tag v0.9.0
 
 This creates the Docker image, the GitHub release and the `v0` tag for 0.9.0. The npm step sees that 0.9.0 is already on npm and skips it (that is expected, not an error).
 
@@ -105,7 +145,7 @@ verify ──┬── npm ────┬── release
 - **image** builds the Docker image and pushes `ghcr.io/abhishek-k-33/visual-ci:0.9.0`, `:0` and `:latest`.
 - **release** creates the GitHub release *v0.9.0* (with notes generated from the merged pull requests) and creates the tag `v0`.
 
-### 7. Make the image public
+### 8. Make the image public
 
 The first push creates the image as a **private** package, so other people's workflows can't pull it yet (the action then quietly builds the image itself instead, which still works, only slower).
 
@@ -113,7 +153,7 @@ On GitHub: your profile → **Packages** → **visual-ci** → **Package setting
 
 Check it from any computer: `docker pull ghcr.io/abhishek-k-33/visual-ci:0.9.0` works without logging in.
 
-### 8. Release 0.9.1 through the workflow
+### 9. Release 0.9.1 through the workflow
 
 This proves that trusted publishing works end to end (and it uses the trusted publisher within its 2-day window).
 
@@ -155,11 +195,13 @@ A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `n
 
 - **`npm error code ENEEDAUTH`** (or `E404`/`E403` on publish) in the npm job: npm did not accept the workflow as a trusted publisher. Almost always one of:
   - the workflow filename on npmjs.com is not exactly `release.yml`, or the user/repository name differs (`abhishek-k-33` / `Visual_Regression_Testing`);
-  - an **environment** was entered on npmjs.com (leave it empty: the workflow uses none);
+  - the **environment** on npmjs.com is not exactly `release`, or the job ran without it (only a real release uses it, never a dry run);
   - the job lost `permissions: id-token: write` (`tests/release.test.js` checks it is there);
   - npm older than 11.5.1 (the job updates it; check the *Use npm 11.5.1 or Newer* step's log).
+- **"Tag v… is not allowed to deploy to release due to environment protection rules":** the environment's tag rule is missing or is not `v*` (step 5).
+- **"the tagged commit … is not on main"** in verify: the tag points at a commit that was never merged. Delete the tag (as below), merge the pull request, and tag the merged commit.
 - **"the tag v… does not match the package.json version …"** in verify: the tag points at a commit whose `package.json` has another version. Delete the wrong tag (`git push origin :refs/tags/v0.9.1` and `git tag -d v0.9.1`), bump the version in a pull request, merge, and tag the merged commit.
 - **The trusted publisher stopped working after a few days:** it expired because no publish used it within about 2 days. Add it again on npmjs.com (step 3) and release the next version soon after.
-- **`docker pull ghcr.io/abhishek-k-33/visual-ci:…` says "denied" or "unauthorized":** the package is still private (step 7).
+- **`docker pull ghcr.io/abhishek-k-33/visual-ci:…` says "denied" or "unauthorized":** the package is still private (step 8).
 - **"… is already on npm: not publishing it again"** when you did not expect it: that version exists, and npm never allows publishing the same version twice. Bump to the next version.
 - **A job failed half-way:** fix the cause, then **Run workflow** on the same tag with *dry-run* unticked. Steps that are already done are skipped.
