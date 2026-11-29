@@ -83,7 +83,8 @@ Visual Regression Testing Project/
 │   └── PHASE_5_EXECUTION.md       # GitHub Actions CI & Markdown Reporting
 ├── src/
 │   ├── cli/                       # CLI commands and screenshot engine
-│   │   ├── index.js               # CLI entry point (`visual-ci capture`, `test`, `import`, `serve`, `install-browsers`)
+│   │   ├── index.js               # CLI entry point (`visual-ci init`, `capture`, `test`, `import`, `serve`, `install-browsers`)
+│   │   ├── init.js                # `visual-ci init`: questions or flags -> visual.config.json + .github/workflows/visual.yml (never overwrites)
 │   │   ├── serve.js               # `visual-ci serve` port/host options (flags > PORT/VISUAL_CI_HOST > 4000/127.0.0.1)
 │   │   ├── installBrowsers.js     # `visual-ci install-browsers`: runs our own Playwright's `install chromium`
 │   │   ├── invocation.js          # How to run visual-ci again, for hints (`npx -y visual-regression-ci@<version>` where it is not installed)
@@ -180,6 +181,7 @@ Visual Regression Testing Project/
     ├── server.test.js             # Express REST API and dashboard view tests (incl. route history)
     ├── serve.test.js              # visual-ci serve / startServer: free port, -c storageDir, PORT, SIGINT/SIGTERM, exit 2 cases
     ├── install-browsers.test.js   # visual-ci install-browsers: our Playwright's CLI, exact argv (fake spawn), --dry-run, exit codes
+    ├── init.test.js               # visual-ci init: flags and a fake terminal, config/workflow round-trip, no overwrite, YAML quoting, @v0/@v1
     ├── lazy-imports.test.js       # Loader hook breaks better-sqlite3 (package or binary) or Playwright: what still works, test warns once, import/serve exit 2
     ├── invocation.test.js         # cliCommand() and packageSpec: the command hints show (pinned npx visual-regression-ci@<version> where it is not installed)
     ├── package.test.js            # npm pack --dry-run: what ships, stray files left out, check-package.js refuses them; package.json, LICENSE
@@ -212,6 +214,14 @@ Visual Regression Testing Project/
 
 - **Node.js**: `v22.x` LTS or higher
 - **npm**: `10.x` or higher
+
+### Quick start in your project
+
+```bash
+npm i -D visual-regression-ci && npx visual-ci init   # npx runs the copy just installed
+```
+
+`visual-ci init` asks for your app's URL, the routes and viewports to capture, and whether to add a GitHub Actions workflow. It writes `visual.config.json` and `.github/workflows/visual.yml` (it never overwrites an existing file) and prints what to do next with the installed copy: `npx visual-ci install-browsers`, then, with your app running, `npx visual-ci test --update-baselines` to create the first baselines. In a script, pass `--yes` and any flags instead of answering (see [Set Up a Project](#8-set-up-a-project-visual-ci-init)).
 
 ### Install as a package (in your own project)
 
@@ -527,6 +537,32 @@ npm run demo:pages
 
 It serves the bundled demo site, runs the real CLI five times in a throwaway temp storage folder (baseline, pass, an intentional redesign that gets approved, pass, and a regression left for review), then renders the dashboard, run and history pages (`history/<slug>/<viewport>.html` for every route and viewport) with the same templates in *static* mode: a demo banner is shown and Approve/Reject only update the page. Only the screenshots the pages show are copied; the build fails if the output would contain a database, `run.json`, Markdown summaries or a broken link. `--base` is the sub-path the site is served under (`/` for a domain root); `--repo-url` sets the banner's GitHub link. Your own `storage/` is never read or changed.
 
+### 8. Set Up a Project (`visual-ci init`)
+
+Creates `visual.config.json` and a GitHub Actions workflow for your project. Run it in your repository's root folder (GitHub only reads workflows from the root `.github/workflows/`).
+
+```text
+visual-ci init [options]
+
+  -u, --base-url <url>     URL of your app, http(s) (default: http://localhost:3000)
+  --routes <list>          Comma-separated routes, each starting with / (default: /)
+  --viewports <list>       Comma-separated name:WIDTHxHEIGHT viewports (default: desktop:1440x900,mobile:375x812)
+  --workflow               Also write .github/workflows/visual.yml (the default)
+  --no-workflow            Write only the config
+  --start-command <cmd>    How the workflow starts your app, in the background (default: npm start)
+  -y, --yes                Ask nothing: use the defaults for every value not given
+                           (needed when stdin is not a terminal)
+  -c, --config <path>      Where to write the config, relative to the working directory
+                           (default: visual.config.json)
+```
+
+- **Questions or flags.** On a terminal it asks for every value not given as a flag; Enter keeps the `[default]`, and an invalid answer is asked again with the reason. Ctrl+C or the end of input (Ctrl+D) exits with `2` and writes nothing. When stdin is not a terminal (a script, CI), it needs `--yes`; without it, it exits with `2` and lists the flags. For example, where visual-ci is installed: `npx visual-ci init --yes --base-url http://localhost:8080 --routes /,/about --no-workflow`.
+- **Checked before writing.** The base URL must be `http://` or `https://`, without spaces, a username or password (both files are committed), `?` or `#` (each route is appended to it). Routes start with `/`; viewports look like `desktop:1440x900`. Newlines, other control characters and `${{` (which GitHub would evaluate) are refused in every value. The config then goes through the same validation `test` uses (e.g. two routes that would write the same screenshot file) before anything is written.
+- **Never overwrites.** If the config or the workflow already exists, it exits with `2`, names the file and writes nothing at all (there is no `--force`; move the file away, or pick another `--config`). Paths must stay inside the working directory, also through symbolic links.
+- **The workflow** runs on pull requests and on pushes to `main`, with `contents: read` and `pull-requests: write` (for the [pull request comment](#pull-request-comment)) and one concurrent run per pull request (a newer push cancels the older run). It checks out with `persist-credentials: false`, sets up Node.js 22, runs `npm ci`, starts your app in the background with the start command (passed to `bash -c` through an environment variable, so quotes or a `#` in it can't change the step) and runs the action with `base-url` and `wait-on` set to the base URL (and `config` when it is not `visual.config.json`). The action is pinned to the major version of the visual-ci you ran: `@v0` for 0.x, `@v1` from 1.0.0 (a prerelease pins its exact tag, which never moves `@v1`).
+- **Baselines.** The workflow's check fails until baselines are committed. Create them with the same Docker image CI uses, or fonts and anti-aliasing differ: run the workflow once with `update-baselines: true` and `upload-artifact: always` and commit the PNGs from the artifact, or render them locally in the image (see [Baselines in your repo](#baselines-in-your-repo)). `visual-ci test --update-baselines` on your machine gives you baselines for local checks.
+- **`.gitignore`.** It prints the lines to add (`storage/runs/`, `storage/*.sqlite*`, `storage/.upload-*`, and the approval temp files in `storage/baselines/`), but never changes `.gitignore` itself.
+
 ---
 
 ## 🖥️ Web Review Dashboard
@@ -626,7 +662,7 @@ The repository is also a GitHub Action (`action.yml`). It runs `visual-ci test` 
 >
 > **Built images can render slightly differently.** The Dockerfile pins the Playwright base image (`mcr.microsoft.com/playwright:v1.64.1-noble`), but its font packages (`fonts-noto-color-emoji`, `fonts-liberation`, ...) are whatever Ubuntu's archive has on the day of the build. Their versions are not pinned on purpose: Ubuntu removes superseded versions from its update archive, so a pinned version would make the build fail later. So an image built today (the fallback, `image: build`, `uses: ./`) can differ by a few anti-aliased pixels from the published image of the same version. Create your baselines with the same image your checks use: the published image when the action uses it, or the same build (see [Baselines](#baselines-in-your-repo)).
 
-Your repository needs a `visual.config.json` (routes, viewports, threshold; see *Configuration* above) and committed baselines in `storage/baselines/` (see [Baselines](#baselines-in-your-repo) below). A complete workflow:
+Your repository needs a `visual.config.json` (routes, viewports, threshold; see *Configuration* above) and committed baselines in `storage/baselines/` (see [Baselines](#baselines-in-your-repo) below). `visual-ci init` writes both the config and a workflow like this one (see [Set Up a Project](#8-set-up-a-project-visual-ci-init)). A complete workflow:
 
 ```yaml
 name: Visual regression
@@ -859,7 +895,7 @@ The concurrency group `release` runs one release at a time and never cancels one
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 1118 Vitest unit, integration & browser tests
+# Run all 1187 Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -892,6 +928,7 @@ node tests/verify-phase-5.js
  ✓ tests/json-target.test.js (7 tests)
  ✓ tests/capture-errors.test.js (8 tests)
  ✓ tests/install-browsers.test.js (8 tests)
+ ✓ tests/init.test.js (69 tests)
  ✓ tests/invocation.test.js (12 tests)
  ✓ tests/lazy-imports.test.js (14 tests)
  ✓ tests/package.test.js (19 tests)
@@ -922,8 +959,8 @@ node tests/verify-phase-5.js
  ✓ tests/a11y-axe.test.js (14 tests)
  ✓ tests/keyboard-ui.test.js (20 tests)
 
- Test Files  41 passed (41)
-      Tests  1118 passed (1118)
+ Test Files  42 passed (42)
+      Tests  1187 passed (1187)
 ```
 
 ---

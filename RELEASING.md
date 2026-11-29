@@ -192,7 +192,7 @@ A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `n
 
 **Try it first (dry run):** **Actions → Release → Run workflow** keeps *dry-run* ticked by default. It runs every check and builds the image, but publishes nothing to npm, pushes nothing to GHCR, and creates no release or tag. Only an unticked *dry-run* on a tag (pick the tag under *Use workflow from*) does a real release, for example to retry one that failed half-way: the steps that already worked are skipped (the npm version exists, the release exists).
 
-`v1` (and `uses: ...@v1`) comes with version 1.0.0.
+`v1` (and `uses: ...@v1`) comes with version 1.0.0. `visual-ci init` derives the ref it writes into a new workflow from the `package.json` version (`@v0` for 0.x), so 1.0.0 writes `@v1` with no code change; update the README's `@v0` snippets then.
 
 ---
 
