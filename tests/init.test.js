@@ -81,7 +81,8 @@ async function interactive(lines, { options = {}, end = false, terminal = false,
   return { code, stdout: output.text(), stderr: errorOutput.text() };
 }
 
-describe('visual-ci init (non-interactive, the real CLI)', () => {
+// Each test starts the CLI as a process: slow on a busy machine (the full suite runs in parallel).
+describe('visual-ci init (non-interactive, the real CLI)', { timeout: 30000 }, () => {
   it('writes a config that loads and validates, and a workflow with the expected permissions, steps and pinned action', async () => {
     const result = await cli(['init', '--yes', '--base-url', 'http://localhost:8080/', '--routes', '/, /about,/pricing', '--viewports', 'desktop:1280x800,phone:390x844', '--start-command', 'npm run serve']);
     expect(result.stderr).toBe('');
@@ -264,22 +265,20 @@ describe('visual-ci init (non-interactive, the real CLI)', () => {
     }
   });
 
-  it('refuses newlines and control characters in any value', async () => {
-    for (const [flag, value] of [
-      ['--start-command', 'npm start\nrm -rf /'],
-      ['--start-command', 'npm start\r'],
-      ['--start-command', 'npm\tstart'],
-      ['--routes', '/a\u0007'],
-      ['--viewports', 'desktop:1x1\u202e'],
-      ['--config', 'a\nb.json'],
-      ['--start-command', 'npm start\u2028x'],
-      ['--base-url', 'http://localhost:3000\n'],
-      ['--config', 'visual.config.json\r']
-    ]) {
-      const result = await cli(['init', '--yes', flag, value]);
-      expect(result.code, `${flag} ${JSON.stringify(value)}`).toBe(2);
-      expect(result.stderr).toMatch(/must not contain newlines or other control characters/);
-    }
+  it.each([
+    ['--start-command', 'npm start\nrm -rf /'],
+    ['--start-command', 'npm start\r'],
+    ['--start-command', 'npm\tstart'],
+    ['--routes', '/a\u0007'],
+    ['--viewports', 'desktop:1x1\u202e'],
+    ['--config', 'a\nb.json'],
+    ['--start-command', 'npm start\u2028x'],
+    ['--base-url', 'http://localhost:3000\n'],
+    ['--config', 'visual.config.json\r']
+  ])('refuses newlines and control characters: %s %j (exit 2, nothing written)', async (flag, value) => {
+    const result = await cli(['init', '--yes', flag, value]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toMatch(/must not contain newlines or other control characters/);
     expect(listFiles(dir)).toEqual([]);
   });
 
