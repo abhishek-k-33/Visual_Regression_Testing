@@ -54,7 +54,7 @@ export function readOwnVersion(file = new URL('../../package.json', import.meta.
 }
 
 /**
- * Where the import command in the comment gets visual-ci from: `visual-ci@<this
+ * Where the import command in the comment gets visual-ci from: `visual-regression-ci@<this
  * version>` on npm (see src/shared/packageSpec.js), the version that wrote the result.
  * Null when the version can't be read; the comment then has no import snippet.
  */

@@ -31,10 +31,10 @@ export function shellQuote(text) {
  * (npx would then run whatever version is latest on npm):
  *
  * - inside the GitHub Action's container (GITHUB_ACTIONS=true, visual-ci in /app): the
- *   reader is on their own machine, so `npx -y visual-ci@<this version>`;
+ *   reader is on their own machine, so `npx -y visual-regression-ci@<this version>`;
  * - installed in the current project (node_modules above or at cwd): `npx visual-ci`,
  *   which npx resolves to that local copy;
- * - from npx's cache (`npx visual-ci@<version> ...`): the same `npx -y visual-ci@<this version>`;
+ * - from npx's cache (`npx visual-regression-ci@<version> ...`): the same `npx -y visual-regression-ci@<this version>`;
  * - any other node_modules (a global install): `visual-ci`;
  * - a checkout of this repository: `node <path to src/cli/index.js>`. (The Docker
  *   dashboard is such a checkout, in /app: its hints read `node src/cli/index.js`.)

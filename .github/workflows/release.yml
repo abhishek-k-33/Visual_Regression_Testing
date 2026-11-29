@@ -5,7 +5,7 @@
 #
 # - verify: the tag must be v + the package.json version; then the whole test suite and
 #   scripts/check-package.js.
-# - npm: publishes visual-ci@<version> with npm trusted publishing (OIDC, id-token:
+# - npm: publishes visual-regression-ci@<version> with npm trusted publishing (OIDC, id-token:
 #   write; no npm token anywhere). Skipped when that exact version is already on npm
 #   (0.9.0 was published by hand). Prereleases get the dist-tag next.
 # - image: builds the Dockerfile and pushes ghcr.io/abhishek-k-33/visual-ci:<version>,

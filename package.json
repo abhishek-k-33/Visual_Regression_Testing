@@ -1,5 +1,5 @@
 {
-  "name": "visual-ci",
+  "name": "visual-regression-ci",
   "version": "0.9.0",
   "description": "Self-hosted visual regression testing for CI: Playwright screenshots, pixel diffs, a review dashboard and a GitHub Action",
   "keywords": [
@@ -27,7 +27,7 @@
   "author": "",
   "type": "module",
   "bin": {
-    "visual-ci": "./src/cli/index.js"
+    "visual-ci": "src/cli/index.js"
   },
   "exports": {
     "./package.json": "./package.json"

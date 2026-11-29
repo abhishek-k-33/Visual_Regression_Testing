@@ -3,7 +3,7 @@
 // "version" script, so `npm version 0.9.1 --no-git-tag-version` bumps package.json,
 // package-lock.json and README.md together. Only pinned forms change:
 //
-//   visual-ci@X.Y.Z                                  npx -y visual-ci@0.9.0 import ...
+//   visual-regression-ci@X.Y.Z                         npx -y visual-regression-ci@0.9.0 import ...
 //   visual-ci:X.Y.Z                                  ghcr.io/abhishek-k-33/visual-ci:0.9.0
 //   Visual_Regression_Testing@vX.Y.Z                 uses: abhishek-k-33/Visual_Regression_Testing@v0.9.0
 //   Visual_Regression_Testing.git#vX.Y.Z             docker build ... .git#v0.9.0
@@ -23,7 +23,7 @@ import { RELEASE_VERSION } from '../src/shared/packageSpec.js';
 const VERSION = String.raw`\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`;
 // Two groups each: what comes before the version, and after it (often nothing).
 const PINS = [
-  new RegExp(String.raw`(\bvisual-ci[@:])${VERSION}()(?![\w.-])`, 'g'),
+  new RegExp(String.raw`(\b(?:visual-regression-ci@|visual-ci:))${VERSION}()(?![\w.-])`, 'g'),
   new RegExp(String.raw`(\bVisual_Regression_Testing(?:\.git#|@)v)${VERSION}()(?![\w.-])`, 'g'),
   new RegExp(String.raw`("name": "visual-ci", "version": ")${VERSION}(")`, 'g')
 ];

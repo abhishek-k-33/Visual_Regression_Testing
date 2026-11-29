@@ -6,12 +6,12 @@ import { GITHUB_PACKAGE_SPEC, PACKAGE_NAME, RELEASE_VERSION, packageSpec, npxCom
 import { IMPORT_PACKAGE_SPEC as PR_COMMENT_SPEC } from '../src/ci/prComment.js';
 
 const PKG_VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
-const PINNED = `npx -y visual-ci@${PKG_VERSION}`;
+const PINNED = `npx -y visual-regression-ci@${PKG_VERSION}`;
 
 // cliCommand() is what hints tell users to type ("Install it with: <command>
 // install-browsers"). It must never be a bare, unpinned `npx visual-ci` unless npx will
 // resolve it to a local install: npx would otherwise run whatever version is latest on
-// npm. Where visual-ci is not installed it is `npx -y visual-ci@<this version>`.
+// npm. Where visual-ci is not installed it is `npx -y visual-regression-ci@<this version>`.
 describe('cliCommand', () => {
   const at = (...parts) => path.join(path.sep, ...parts);
 
@@ -31,15 +31,15 @@ describe('cliCommand', () => {
   });
 
   it('installed in the current project (or a parent of the working directory): npx visual-ci, which resolves locally', () => {
-    const file = at('home', 'me', 'app', 'node_modules', 'visual-ci', 'src', 'cli', 'index.js');
+    const file = at('home', 'me', 'app', 'node_modules', 'visual-regression-ci', 'src', 'cli', 'index.js');
     expect(cliCommand({ file, cwd: at('home', 'me', 'app') })).toBe('npx visual-ci');
     expect(cliCommand({ file, cwd: at('home', 'me', 'app', 'packages', 'web') })).toBe('npx visual-ci');
   });
 
-  it('run through npx (npx cache): npx -y visual-ci@<this version>, never a bare npx visual-ci', () => {
-    const file = at('home', 'me', '.npm', '_npx', '0123abcd', 'node_modules', 'visual-ci', 'src', 'cli', 'index.js');
+  it('run through npx (npx cache): npx -y visual-regression-ci@<this version>, never a bare npx visual-ci', () => {
+    const file = at('home', 'me', '.npm', '_npx', '0123abcd', 'node_modules', 'visual-regression-ci', 'src', 'cli', 'index.js');
     expect(cliCommand({ file, cwd: at('home', 'me', 'app') })).toBe(PINNED);
-    expect(cliCommand({ file, cwd: at('home', 'me', 'app'), version: '1.0.0-rc.1' })).toBe('npx -y visual-ci@1.0.0-rc.1');
+    expect(cliCommand({ file, cwd: at('home', 'me', 'app'), version: '1.0.0-rc.1' })).toBe('npx -y visual-regression-ci@1.0.0-rc.1');
   });
 
   it('inside the GitHub Action\'s container (GITHUB_ACTIONS=true, visual-ci in /app): the pinned npx command the reader can run', () => {
@@ -56,16 +56,16 @@ describe('cliCommand', () => {
   it('without a readable version, the npx cases fetch visual-ci from this repository (never an unpinned npx visual-ci)', () => {
     const fromGithub = 'npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci';
     expect(GITHUB_PACKAGE_SPEC).toBe('github:abhishek-k-33/Visual_Regression_Testing');
-    const npxCache = at('home', 'me', '.npm', '_npx', '0123abcd', 'node_modules', 'visual-ci', 'src', 'cli', 'index.js');
+    const npxCache = at('home', 'me', '.npm', '_npx', '0123abcd', 'node_modules', 'visual-regression-ci', 'src', 'cli', 'index.js');
     expect(cliCommand({ file: npxCache, cwd: at('home', 'me'), version: 'unknown' })).toBe(fromGithub);
     expect(cliCommand({ file: '/app/src/cli/index.js', cwd: '/github/workspace', env: { GITHUB_ACTIONS: 'true' }, version: 'unknown' })).toBe(fromGithub);
   });
 
   it('installed somewhere else (a global install): visual-ci, which is on the PATH', () => {
-    const file = at('usr', 'lib', 'node_modules', 'visual-ci', 'src', 'cli', 'index.js');
+    const file = at('usr', 'lib', 'node_modules', 'visual-regression-ci', 'src', 'cli', 'index.js');
     expect(cliCommand({ file, cwd: at('home', 'me', 'app') })).toBe('visual-ci');
     // A sibling folder whose name starts like the project's is not inside it.
-    const sibling = at('home', 'me', 'app', 'node_modules', 'visual-ci', 'src', 'cli', 'index.js');
+    const sibling = at('home', 'me', 'app', 'node_modules', 'visual-regression-ci', 'src', 'cli', 'index.js');
     expect(cliCommand({ file: sibling, cwd: at('home', 'me', 'app-2') })).toBe('visual-ci');
   });
 
@@ -79,10 +79,10 @@ describe('cliCommand', () => {
 
 describe('packageSpec / npxCommand (src/shared/packageSpec.js)', () => {
   it('pin the npm package to an exact release version', () => {
-    expect(PACKAGE_NAME).toBe('visual-ci');
-    expect(packageSpec('0.9.0')).toBe('visual-ci@0.9.0');
-    expect(packageSpec('1.0.0-rc.1')).toBe('visual-ci@1.0.0-rc.1');
-    expect(npxCommand('0.9.0')).toBe('npx -y visual-ci@0.9.0');
+    expect(PACKAGE_NAME).toBe('visual-regression-ci');
+    expect(packageSpec('0.9.0')).toBe('visual-regression-ci@0.9.0');
+    expect(packageSpec('1.0.0-rc.1')).toBe('visual-regression-ci@1.0.0-rc.1');
+    expect(npxCommand('0.9.0')).toBe('npx -y visual-regression-ci@0.9.0');
     expect(npxCommand(PKG_VERSION)).toBe(PINNED);
     expect(PKG_VERSION).toMatch(RELEASE_VERSION);
   });

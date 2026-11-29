@@ -209,20 +209,20 @@ describe('renderComment', () => {
     const md = renderComment(failedReport([snapshot({ status: 'DIFF', mismatch_percentage: 2 })]), OPTIONS);
     expect(md).toContain('[Artifact `visual-regression-diffs`](https://github.com/o/r/actions/runs/4242/artifacts/9001)');
     expect(md).toContain("gh run download 4242 -R o/r -n 'visual-regression-diffs' -D vrt-4242 && " +
-      `npx -y visual-ci@${PKG_VERSION} import vrt-4242`);
+      `npx -y visual-regression-ci@${PKG_VERSION} import vrt-4242`);
     expect(md).toContain('```sh\n');
   });
 
   it('the import command runs visual-ci from npm, pinned to the version that wrote the result (never an unpinned npx visual-ci)', () => {
-    expect(IMPORT_PACKAGE_SPEC).toBe(`visual-ci@${PKG_VERSION}`);
+    expect(IMPORT_PACKAGE_SPEC).toBe(`visual-regression-ci@${PKG_VERSION}`);
     const cmd = importCommand({ runId: 1, repo: 'o/r', artifactName: 'a' });
-    expect(cmd).toBe(`gh run download 1 -R o/r -n 'a' -D vrt-1 && npx -y visual-ci@${PKG_VERSION} import vrt-1`);
+    expect(cmd).toBe(`gh run download 1 -R o/r -n 'a' -D vrt-1 && npx -y visual-regression-ci@${PKG_VERSION} import vrt-1`);
     for (const md of [cmd, renderComment(failedReport([snapshot({ status: 'DIFF' })]), OPTIONS)]) {
-      expect(md).toMatch(/npx -y visual-ci@\d+\.\d+\.\d+ import/);
+      expect(md).toMatch(/npx -y visual-regression-ci@\d+\.\d+\.\d+ import/);
       expect(md).not.toMatch(/npx (-y )?visual-ci(?!@\d)/);
       expect(md).not.toContain('github:');
     }
-    expect(importCommand({ runId: 1, repo: 'o/r', artifactName: 'a', version: '1.0.0-rc.1' })).toContain('npx -y visual-ci@1.0.0-rc.1 import vrt-1');
+    expect(importCommand({ runId: 1, repo: 'o/r', artifactName: 'a', version: '1.0.0-rc.1' })).toContain('npx -y visual-regression-ci@1.0.0-rc.1 import vrt-1');
   });
 
   it('without a release version (package.json unreadable): no import snippet at all, never an unpinned one', () => {
@@ -241,10 +241,10 @@ describe('renderComment', () => {
       // The layout the action's image step makes: src/ci, src/shared and package.json.
       fs.mkdirSync(path.join(dir, 'src'));
       for (const d of ['ci', 'shared']) fs.cpSync(path.resolve('src', d), path.join(dir, 'src', d), { recursive: true });
-      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'visual-ci', version: '0.9.77', type: 'module' }));
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'visual-regression-ci', version: '0.9.77', type: 'module' }));
       const copy = await import(new URL(`file://${path.join(dir, 'src/ci/prComment.js')}`).href);
-      expect(copy.IMPORT_PACKAGE_SPEC).toBe('visual-ci@0.9.77');
-      expect(copy.importCommand({ runId: 5, repo: 'o/r', artifactName: 'a' })).toContain('npx -y visual-ci@0.9.77 import vrt-5');
+      expect(copy.IMPORT_PACKAGE_SPEC).toBe('visual-regression-ci@0.9.77');
+      expect(copy.importCommand({ runId: 5, repo: 'o/r', artifactName: 'a' })).toContain('npx -y visual-regression-ci@0.9.77 import vrt-5');
       expect(readOwnVersion(path.join(dir, 'package.json'))).toBe('0.9.77');
       expect(readOwnVersion(path.join(dir, 'missing.json'))).toBeNull();
       fs.writeFileSync(path.join(dir, 'bad.json'), '{');

@@ -86,7 +86,7 @@ Visual Regression Testing Project/
 │   │   ├── index.js               # CLI entry point (`visual-ci capture`, `test`, `import`, `serve`, `install-browsers`)
 │   │   ├── serve.js               # `visual-ci serve` port/host options (flags > PORT/VISUAL_CI_HOST > 4000/127.0.0.1)
 │   │   ├── installBrowsers.js     # `visual-ci install-browsers`: runs our own Playwright's `install chromium`
-│   │   ├── invocation.js          # How to run visual-ci again, for hints (`npx -y visual-ci@<version>` where it is not installed)
+│   │   ├── invocation.js          # How to run visual-ci again, for hints (`npx -y visual-regression-ci@<version>` where it is not installed)
 │   │   ├── database.js            # loadDatabase(): db.js + a better-sqlite3 check, one clear error with the fix
 │   │   ├── capture.js             # Playwright multi-viewport capture engine
 │   │   ├── compare.js             # Pixel comparison and canvas dimension normalizer
@@ -104,7 +104,7 @@ Visual Regression Testing Project/
 │   │   └── prComment.js           # The action's pull request comment: render the result, update the bot's sticky comment
 │   ├── shared/
 │   │   ├── text.js                # No-dependency text helpers (sanitizeForDisplay, mdCode) for the CLI, the server and the action
-│   │   └── packageSpec.js         # Printed npx commands pin the npm package: `visual-ci@<version>`
+│   │   └── packageSpec.js         # Printed npx commands pin the npm package: `visual-regression-ci@<version>`
 │   └── server/                    # Web review dashboard & REST API
 │       ├── app.js                 # Express server configuration; startServer({ port, host })
 │       ├── db.js                  # SQLite schema and queries
@@ -181,7 +181,7 @@ Visual Regression Testing Project/
     ├── serve.test.js              # visual-ci serve / startServer: free port, -c storageDir, PORT, SIGINT/SIGTERM, exit 2 cases
     ├── install-browsers.test.js   # visual-ci install-browsers: our Playwright's CLI, exact argv (fake spawn), --dry-run, exit codes
     ├── lazy-imports.test.js       # Loader hook breaks better-sqlite3 (package or binary) or Playwright: what still works, test warns once, import/serve exit 2
-    ├── invocation.test.js         # cliCommand() and packageSpec: the command hints show (pinned npx visual-ci@<version> where it is not installed)
+    ├── invocation.test.js         # cliCommand() and packageSpec: the command hints show (pinned npx visual-regression-ci@<version> where it is not installed)
     ├── package.test.js            # npm pack --dry-run: what ships, stray files left out, check-package.js refuses them; package.json, LICENSE
     ├── fixtures/broken-modules/   # node --import hook (VRT_BREAK): better-sqlite3 missing or without its binary, Playwright missing
     ├── storage-dir.test.js        # Custom storageDir honoured by CLI and dashboard
@@ -215,18 +215,18 @@ Visual Regression Testing Project/
 
 ### Install as a package (in your own project)
 
-visual-ci is a command-line tool you add to your project as a dev dependency. It needs **Node.js 22 or newer**.
+visual-ci is a command-line tool you add to your project as a dev dependency. It needs **Node.js 22 or newer**. On npm the package is called **`visual-regression-ci`** (npm doesn't allow `visual-ci`: it is too close to an existing package); the command it installs is still `visual-ci`.
 
 ```bash
-npm i -D visual-ci
+npm i -D visual-regression-ci
 npx visual-ci install-browsers                            # the Chromium build visual-ci's Playwright needs
 npx visual-ci test -u http://localhost:3000               # with a visual.config.json in the project
 npx visual-ci serve                                       # review the results on http://localhost:4000
 ```
 
-> **0.9.x is a pre-1.0 release.** It is complete and tested, but options and outputs may still change before 1.0.0. Pin the exact version (`npm i -D -E visual-ci`) if you want no surprises.
+> **0.9.x is a pre-1.0 release.** It is complete and tested, but options and outputs may still change before 1.0.0. Pin the exact version (`npm i -D -E visual-regression-ci`) if you want no surprises.
 
-`npx visual-ci ...` runs the copy installed in your project. In `package.json` scripts, plain `visual-ci ...` works too. Where visual-ci is **not** installed, use the exact version, e.g. `npx -y visual-ci@0.9.0 import ...` (that is what the pull request comment and the CLI's hints print): a bare `npx visual-ci` there would download whatever version is the newest on npm.
+`npx visual-ci ...` runs the copy installed in your project. In `package.json` scripts, plain `visual-ci ...` works too. Where visual-ci is **not** installed, use the exact version, e.g. `npx -y visual-regression-ci@0.9.0 import ...` (that is what the pull request comment and the CLI's hints print): a bare `npx visual-ci` there would download whatever version is the newest on npm.
 
 **The run database needs better-sqlite3**, a native module with prebuilt binaries for Linux (glibc and musl), macOS and Windows on x64 and arm64. If it can't be loaded (another platform, or a broken install), `visual-ci test` still runs and keeps its exit code: it warns once that the run won't appear in the dashboard, and `run.json` and the `--json` result are written as usual. `serve` and `import` need the database and exit with `2`, saying how to fix it: reinstall on a supported platform, or build it from source with `npm run build-release` inside `node_modules/better-sqlite3` (needs Python, make and a C++ compiler). `capture`, `install-browsers`, `--help` and `--version` don't load it (nor Playwright, except `capture`).
 
@@ -491,10 +491,10 @@ When the visual check fails in GitHub Actions, review it in your own dashboard i
      ```bash
      node src/cli/index.js import ~/Downloads/visual-regression-diffs.zip
      # or, without a checkout or an install (visual-ci from npm, at the version that ran in CI):
-     npx -y visual-ci@0.9.0 import ~/Downloads/visual-regression-diffs.zip
+     npx -y visual-regression-ci@0.9.0 import ~/Downloads/visual-regression-diffs.zip
      ```
      `-y` skips npx's "Ok to proceed?" question; the exact version (`@0.9.0`) makes npx run that release rather than whatever is newest (the first run downloads it and its dependencies). The pull request comment prints this command with the version the action used.
-     It prints each imported run with its dashboard link, e.g. `http://localhost:4000/runs/run_1732440000000` (using `PORT` if you set it), and the command that opens the dashboard, written for how you ran the import (`npx visual-ci serve` when visual-ci is installed in the project, the same `npx -y visual-ci@<version>` command when run through npx, `node src/cli/index.js serve` in a checkout).
+     It prints each imported run with its dashboard link, e.g. `http://localhost:4000/runs/run_1732440000000` (using `PORT` if you set it), and the command that opens the dashboard, written for how you ran the import (`npx visual-ci serve` when visual-ci is installed in the project, the same `npx -y visual-regression-ci@<version>` command when run through npx, `node src/cli/index.js serve` in a checkout).
 3. Imported runs carry an **Imported** badge on the dashboard and in the run header.
 
 ```text
@@ -724,7 +724,7 @@ All paths are absolute paths on the runner. The outputs are set even when the jo
 
 In every mode only the folder of **this** run is uploaded (`<storage>/runs/<run-id>`), and only if the result names it, it really lies inside the workspace (also once symlinks are resolved), it contains no symlinks, and it holds at least one file. Never the whole `storage/`. When the run stopped before its first screenshot (invalid config, image build failed, the first page could not load) there is nothing to upload, and the `artifact-*` outputs stay empty.
 
-**Which artifacts can be imported:** a run that finished comparing (exit `0` or `1`) has `run.json` at the root of the zip, so the downloaded artifact imports as is: `npx -y visual-ci@0.9.0 import visual-regression-diffs.zip` (or `node src/cli/index.js import ...` from a checkout) or **Import CI run** in the dashboard (see [Review a CI Run Locally](#6-review-a-ci-run-locally-dashboard-upload-or-visual-ci-import)). An artifact from an **error run (exit `2`)** holds only the raw screenshots taken before the error, for debugging: it has no `run.json` and is **not importable** (the import refuses partial runs on purpose).
+**Which artifacts can be imported:** a run that finished comparing (exit `0` or `1`) has `run.json` at the root of the zip, so the downloaded artifact imports as is: `npx -y visual-regression-ci@0.9.0 import visual-regression-diffs.zip` (or `node src/cli/index.js import ...` from a checkout) or **Import CI run** in the dashboard (see [Review a CI Run Locally](#6-review-a-ci-run-locally-dashboard-upload-or-visual-ci-import)). An artifact from an **error run (exit `2`)** holds only the raw screenshots taken before the error, for debugging: it has no `run.json` and is **not importable** (the import refuses partial runs on purpose).
 
 ### Pull request comment
 
@@ -744,13 +744,13 @@ On `pull_request` events the action keeps **one comment** on the pull request wi
 > Review it in your local dashboard:
 >
 > ```sh
-> gh run download 4242 -R owner/repo -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-ci@0.9.0 import vrt-4242
+> gh run download 4242 -R owner/repo -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-regression-ci@0.9.0 import vrt-4242
 > ```
 >
 > <sub>visual-ci · commit `0637412` · updated 2026-11-26 10:41 UTC</sub>
 
 - **What it shows:** the status with its counts (passed, changed, missing baseline, new baselines), or the error's code and message; a table of the changed snapshots only (`DIFF` and `MISSING_BASELINE`: route, viewport, mismatch rounded to 0.01%), at most 50 rows, then "…and N more"; links to the workflow run and the artifact; the pull request's head commit (not the merge commit `GITHUB_SHA`) and the time (UTC). The comment stays under 60,000 bytes of UTF-8 (GitHub's limit is 65,536 characters): table rows are dropped first, the headline always stays. If the artifact upload failed (which fails the job even when every snapshot matched), the comment says so instead of "passed".
-- **Import snippet:** shown only when the artifact can be imported (exit `0` or `1`, and an artifact was uploaded). For an error run it says the artifact holds debugging screenshots only. It runs `npx -y visual-ci@<version>` with the version of the action that made the run (read from the action's own `package.json`), so the import uses the same visual-ci that wrote the result, wherever it is installed or not.
+- **Import snippet:** shown only when the artifact can be imported (exit `0` or `1`, and an artifact was uploaded). For an error run it says the artifact holds debugging screenshots only. It runs `npx -y visual-regression-ci@<version>` with the version of the action that made the run (read from the action's own `package.json`), so the import uses the same visual-ci that wrote the result, wherever it is installed or not.
 - **Only `pull_request` events.** `pull_request_target` is not supported: the comment would name the pull request's head commit, while such a job usually tests the base branch.
 - **Permissions:** the job needs `pull-requests: write` (and `contents: read` for the checkout):
   ```yaml
@@ -839,7 +839,7 @@ verify ──┬── npm ────┬── release
 ```
 
 - **verify** (`contents: read`): the tag must be exactly `v` + the `package.json` version (else it fails and says how to fix it) and its commit must be on `main`; it works out whether this is the newest release (of all, and of its major version) from the repository's `vX.Y.Z` tags; then `npm ci`, Playwright Chromium, the whole test suite and `scripts/check-package.js`.
-- **npm** (`contents: read`, `id-token: write`): publishes `visual-ci@<version>` with npm **trusted publishing**: npm accepts a short-lived OIDC token from this workflow, so no npm token exists anywhere (Node 24, npm 11.5.1 or newer, provenance added automatically). It installs no dependencies, skips a version that is already on npm (0.9.0 was published by hand), and publishes prereleases under the dist-tag `next`.
+- **npm** (`contents: read`, `id-token: write`): publishes `visual-regression-ci@<version>` with npm **trusted publishing**: npm accepts a short-lived OIDC token from this workflow, so no npm token exists anywhere (Node 24, npm 11.5.1 or newer, provenance added automatically). It installs no dependencies, skips a version that is already on npm (0.9.0 was published by hand), and publishes prereleases under the dist-tag `next`.
 - **image** (`contents: read`, `packages: write`, `id-token: write`, `attestations: write`): builds the `Dockerfile` and pushes `ghcr.io/abhishek-k-33/visual-ci:<version>`, with OCI labels (`org.opencontainers.image.source` links the package to this repository) and the source-hash label the action checks. `:<major>` moves only to the newest full release of that major version and `:latest` only to the newest of all, so a re-run or a patch of an older line never moves them backwards. A version that is already published from the same files is not built again (a re-run); one published from other files is never overwritten (the job fails). It attests the pushed digest with `actions/attest-build-provenance` (build provenance signed for this run, also pushed to the registry), which the action verifies. Then it verifies that attestation itself, pulls the digest and checks its label and `--version`.
 - **release** (`contents: write`): creates the GitHub release with generated notes (`--prerelease` for prereleases, `--latest=false` when a newer release exists; an existing release is left alone) and moves the major tag (`v0`, later `v1`) to the tag's commit through the REST API, again only for the newest full release of that major version.
 - The npm and image jobs of a real release run in the GitHub environment `release`, which only `v*` tags may use; npm's trusted publisher names that environment (see [RELEASING.md](RELEASING.md)).

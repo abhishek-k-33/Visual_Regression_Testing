@@ -20,23 +20,23 @@ function exec(file, args, options) {
 
 describe('syncVersion', () => {
   const before = [
-    'npx -y visual-ci@0.9.0 import vrt-1',
+    'npx -y visual-regression-ci@0.9.0 import vrt-1',
     'docker pull ghcr.io/abhishek-k-33/visual-ci:0.9.0',
     'uses: abhishek-k-33/Visual_Regression_Testing@v0.9.0',
     'docker build -t visual-ci https://github.com/abhishek-k-33/Visual_Regression_Testing.git#v0.9.0',
     '"tool": { "name": "visual-ci", "version": "0.9.0" },',
-    'npx -y visual-ci@1.0.0-rc.1 import x'
+    'npx -y visual-regression-ci@1.0.0-rc.1 import x'
   ].join('\n');
 
   it('rewrites every pinned form to the new version', () => {
     const { text, count } = syncVersion(before, '0.9.1');
     expect(text).toBe([
-      'npx -y visual-ci@0.9.1 import vrt-1',
+      'npx -y visual-regression-ci@0.9.1 import vrt-1',
       'docker pull ghcr.io/abhishek-k-33/visual-ci:0.9.1',
       'uses: abhishek-k-33/Visual_Regression_Testing@v0.9.1',
       'docker build -t visual-ci https://github.com/abhishek-k-33/Visual_Regression_Testing.git#v0.9.1',
       '"tool": { "name": "visual-ci", "version": "0.9.1" },',
-      'npx -y visual-ci@0.9.1 import x'
+      'npx -y visual-regression-ci@0.9.1 import x'
     ].join('\n'));
     expect(count).toBe(6);
   });
@@ -46,7 +46,7 @@ describe('syncVersion', () => {
       'uses: abhishek-k-33/Visual_Regression_Testing@v0',
       'uses: actions/checkout@v4',
       'uses: actions/setup-node@v6.1.0',
-      'npx -y visual-ci@<version> import',
+      'npx -y visual-regression-ci@<version> import',
       'ghcr.io/abhishek-k-33/visual-ci:<version>',
       'mcr.microsoft.com/playwright:v1.64.1-noble',
       '"playwright": "1.64.1"',
@@ -69,10 +69,10 @@ describe('the version script', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vrt-sync-readme-'));
     try {
       fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'visual-ci', version: '0.9.4' }));
-      fs.writeFileSync(path.join(dir, 'README.md'), 'Run `npx -y visual-ci@0.9.0 import x` or `Visual_Regression_Testing@v0.9.0`, see @v0.\n');
+      fs.writeFileSync(path.join(dir, 'README.md'), 'Run `npx -y visual-regression-ci@0.9.0 import x` or `Visual_Regression_Testing@v0.9.0`, see @v0.\n');
       const r = await exec(process.execPath, [SCRIPT], { cwd: dir });
       expect(r.code, r.out).toBe(0);
-      expect(fs.readFileSync(path.join(dir, 'README.md'), 'utf8')).toBe('Run `npx -y visual-ci@0.9.4 import x` or `Visual_Regression_Testing@v0.9.4`, see @v0.\n');
+      expect(fs.readFileSync(path.join(dir, 'README.md'), 'utf8')).toBe('Run `npx -y visual-regression-ci@0.9.4 import x` or `Visual_Regression_Testing@v0.9.4`, see @v0.\n');
       expect(r.out).toContain('README.md: 2 pinned versions set to 0.9.4.');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
