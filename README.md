@@ -69,6 +69,7 @@ Visual Regression Testing Project/
 ├── .dockerignore                  # Docker build context exclusions
 ├── action.yml                     # The GitHub Action (composite): runs visual-ci in the Docker image, uploads the run
 ├── .github/                       # GitHub automation
+│   ├── dependabot.yml             # Weekly updates of the actions (and of release.yml's pinned SHAs)
 │   └── workflows/
 │       ├── visual-ci.yml          # GitHub Actions visual regression pipeline
 │       ├── action-selftest.yml    # Proves the action's failure paths on a real runner (diff artifact imports; error uploads nothing)
@@ -136,6 +137,8 @@ Visual Regression Testing Project/
 ├── scripts/
 │   ├── check-package.js           # prepublishOnly: npm pack --dry-run must hold only the allowlist, nothing secret-looking
 │   ├── image-source-hash.sh       # SHA-256 of the image's source files: the published image's label, checked by the action
+│   ├── image-info.sh              # Digest + source-hash label of a published image, from the registry (no pull)
+│   ├── sync-readme-version.js     # The "version" script: npm version also sets the versions README.md pins
 │   ├── demo-app.js                # Static demo site (the visual CI target) with original/regressed/redesign variants
 │   ├── serve-demo.js              # Serves the demo site on :4567 (npm run demo:serve; DEMO_VARIANT=regressed|redesign for a changed page)
 │   ├── demo.js                    # Interactive regression demo (npm run demo)
@@ -170,6 +173,7 @@ Visual Regression Testing Project/
     ├── import-ui.test.js          # Chromium: import by file picker and drag-and-drop, progress, errors, axe, static mode
     ├── docker.test.js             # Docker image tag matches the pinned Playwright version
     ├── action.test.js             # action.yml + workflows: structure, no expressions in scripts, steps run by their real if:, fake docker, end to end
+    ├── sync-readme-version.test.js # The version script: rewrites only pinned versions, covers every README pin
     ├── release.test.js            # release.yml: triggers, permissions, no tokens, dry run; guard/publish/tag steps run with fake npm and gh
     ├── action-report.test.js      # Action outputs from the JSON result: path mapping, upload modes, missing/invalid results
     ├── pr-comment.test.js         # PR comment: mdCode escaping, rendering and caps, sticky upsert (bot only), the step's run()
@@ -855,7 +859,7 @@ The concurrency group `release` runs one release at a time and never cancels one
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 1066 Vitest unit, integration & browser tests
+# Run all 1118 Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -890,15 +894,16 @@ node tests/verify-phase-5.js
  ✓ tests/install-browsers.test.js (8 tests)
  ✓ tests/invocation.test.js (12 tests)
  ✓ tests/lazy-imports.test.js (14 tests)
- ✓ tests/package.test.js (16 tests)
+ ✓ tests/package.test.js (19 tests)
  ✓ tests/demo-app.test.js (8 tests)
  ✓ tests/build-static-demo.test.js (14 tests)
  ✓ tests/db.test.js (19 tests)
  ✓ tests/docker.test.js (3 tests)
- ✓ tests/action.test.js (235 tests)
+ ✓ tests/action.test.js (241 tests)
  ✓ tests/action-report.test.js (65 tests)
  ✓ tests/pr-comment.test.js (85 tests)
- ✓ tests/release.test.js (77 tests)
+ ✓ tests/release.test.js (113 tests)
+ ✓ tests/sync-readme-version.test.js (7 tests)
  ✓ tests/manifest.test.js (19 tests)
  ✓ tests/import.test.js (104 tests)
  ✓ tests/upload-import.test.js (24 tests)
@@ -917,8 +922,8 @@ node tests/verify-phase-5.js
  ✓ tests/a11y-axe.test.js (14 tests)
  ✓ tests/keyboard-ui.test.js (20 tests)
 
- Test Files  40 passed (40)
-      Tests  1066 passed (1066)
+ Test Files  41 passed (41)
+      Tests  1118 passed (1118)
 ```
 
 ---
