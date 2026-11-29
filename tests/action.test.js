@@ -653,9 +653,9 @@ describe('README documents the action', () => {
 
   it('has a "Use it in your repo (GitHub Action)" section with a usage snippet', () => {
     expect(section).not.toBe('');
-    expect(section).toContain('uses: abhishek-k-33/Visual_Regression_Testing@v0');
-    expect(section).not.toMatch(/uses: abhishek-k-33\/Visual_Regression_Testing@(v1|main)\b/); // @v1 comes with 1.0.0
-    expect(section).toMatch(/`@v1` comes with version 1\.0\.0; until then use `@v0`/);
+    expect(section).toContain('uses: abhishek-k-33/Visual_Regression_Testing@v1');
+    expect(section).not.toMatch(/uses: abhishek-k-33\/Visual_Regression_Testing@(v0|main)\b/); // 1.x: examples use the moving @v1
+    expect(section).toMatch(/`@v1` is the newest 1\.x release/);
     expect(section).toMatch(/base-url:/);
     expect(section).toMatch(/wait-on:/);
     expect(section).toMatch(/@main/);
@@ -708,7 +708,7 @@ describe('README documents the action', () => {
     const install = readme.slice(readme.indexOf('### Install as a package'), readme.indexOf('### Installation (from a checkout'));
     expect(install).toMatch(/^npm i -D visual-regression-ci$/m);
     expect(install).toMatch(/^npx visual-ci install-browsers\b/m);
-    expect(install).toMatch(/\*\*0\.9\.x is a pre-1\.0 release\.\*\*/);
+    expect(install).toMatch(/visual-ci follows semantic versioning from 1\.0\.0/);
     expect(readme).not.toMatch(/Not on npm yet|not published yet|github:abhishek-k-33\/Visual_Regression_Testing/);
     // npx -y (download without asking) only ever with an exact version (or the <version> placeholder).
     expect(readme).not.toMatch(/npx -y (-p \S+ )?visual-ci(?!@(\d+\.\d+\.\d+|<version>))/);
