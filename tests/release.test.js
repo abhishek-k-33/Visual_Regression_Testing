@@ -1021,6 +1021,8 @@ describe('RELEASING.md', () => {
     expect(doc).toMatch(/two-factor/i);
     expect(doc).toContain('npm login');
     expect(doc).toContain('npm ci && npm test && npm publish --access public');
+    expect(doc).toMatch(/^npm pack --dry-run +# lists every file that would be published: read it$/m);
+    expect(doc).toMatch(/any file that git does not track/);
     expect(doc).toMatch(/Trusted publish/i);
     expect(doc).toContain('abhishek-k-33');
     expect(doc).toContain('Visual_Regression_Testing');

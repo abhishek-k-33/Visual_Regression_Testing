@@ -39,14 +39,16 @@ Then, from a **clean, up-to-date `main`** of this repository:
 ```bash
 git switch main && git pull           # the newest main
 git status                            # must say "nothing to commit, working tree clean"
+npm pack --dry-run                    # lists every file that would be published: read it
 npm ci && npm test && npm publish --access public
 ```
 
 What each part does:
 
+- `npm pack --dry-run` prints the files the package would contain, without publishing anything. Read the list: only `package.json`, `README.md`, `LICENSE` and `.js`, `.ejs` and `.css` files under `src/` belong there (about 50 files).
 - `npm ci` installs exactly the dependency versions in `package-lock.json` (it deletes `node_modules` first, so nothing old is left over).
 - `npm test` runs the whole test suite. If any test fails, the `&&` stops here and nothing is published.
-- `npm publish --access public` uploads the package to npm. First it runs the `prepublishOnly` script, `node scripts/check-package.js`, which refuses to publish if the package would contain anything it shouldn't (only `src/` code, `README.md`, `LICENSE` and `package.json` are allowed; never `.env` files or databases). Then npm asks for your **OTP**: type the code from your authenticator app.
+- `npm publish --access public` uploads the package to npm. First it runs the `prepublishOnly` script, `node scripts/check-package.js`, which refuses to publish if the package would contain anything it shouldn't (only `src/` code, `README.md`, `LICENSE` and `package.json` are allowed; never `.env` files or databases), or any file that git does not track (a forgotten or git-ignored file under `src/` would otherwise be published, because npm's `files` list does not look at `.gitignore`). Then npm asks for your **OTP**: type the code from your authenticator app.
 
 Check that it worked: [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) shows version 0.9.0, and `npm view visual-ci version` prints `0.9.0`.
 
