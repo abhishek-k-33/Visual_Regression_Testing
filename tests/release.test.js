@@ -232,10 +232,16 @@ describe('release.yml: triggers, jobs and permissions', () => {
     expect(allExpressions(release).filter((e) => /token/.test(e))).toEqual(Array(6).fill('github.token'));
   });
 
-  it('pins every action to an existing major version, on Node 24 versions', () => {
+  it('pins every action to a full commit SHA, with a comment naming its version (Node 24 majors)', () => {
     const uses = Object.values(release.jobs).flatMap((j) => j.steps.filter((s) => s.uses).map((s) => s.uses));
-    for (const ref of uses) expect(ref).toMatch(PINNED);
-    expect([...new Set(uses)].sort()).toEqual([
+    for (const ref of uses) {
+      expect(ref).toMatch(PINNED);
+      expect(ref, ref).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+    }
+    const lines = fs.readFileSync('.github/workflows/release.yml', 'utf8').split('\n').filter((l) => /^\s+(- )?uses: /.test(l));
+    expect(lines).toHaveLength(uses.length);
+    const pinned = lines.map((l) => l.match(/uses: ([\w.-]+\/[\w.-]+)@[0-9a-f]{40} # (v\d+)\.\d+\.\d+$/)).map((m, i) => (m ? `${m[1]}@${m[2]}` : lines[i]));
+    expect([...new Set(pinned)].sort()).toEqual([
       'actions/attest-build-provenance@v4',
       'actions/checkout@v6',
       'actions/setup-node@v6',
@@ -243,6 +249,12 @@ describe('release.yml: triggers, jobs and permissions', () => {
       'docker/login-action@v4',
       'docker/setup-buildx-action@v4'
     ]);
+  });
+
+  it('Dependabot proposes weekly updates of the pinned actions', () => {
+    const config = YAML.parse(fs.readFileSync('.github/dependabot.yml', 'utf8'));
+    expect(config.version).toBe(2);
+    expect(config.updates).toContainEqual(expect.objectContaining({ 'package-ecosystem': 'github-actions', directory: '/', schedule: { interval: 'weekly' } }));
   });
 
   it('never puts an expression inside a script: values reach run: only through env:', () => {
@@ -326,7 +338,7 @@ describe('release.yml: the verify job', () => {
 describe('release.yml: the npm job', () => {
   it('sets up Node >= 22.14 with the npm registry', () => {
     const node = step(npm, 'Setup Node.js 24');
-    expect(node.uses).toBe('actions/setup-node@v6');
+    expect(node.uses).toMatch(/^actions\/setup-node@[0-9a-f]{40}$/);
     expect(node.with['registry-url']).toBe('https://registry.npmjs.org');
     expect(Number(node.with['node-version'])).toBeGreaterThanOrEqual(24);
   });
@@ -349,10 +361,10 @@ describe('release.yml: the npm job', () => {
 describe('release.yml: the image job', () => {
   it('logs in to GHCR with the job token and pushes only outside a dry run', () => {
     const login = step(image, 'Log in to GHCR');
-    expect(login.uses).toBe('docker/login-action@v4');
+    expect(login.uses).toMatch(/^docker\/login-action@[0-9a-f]{40}$/);
     expect(login.with).toEqual({ registry: 'ghcr.io', username: '${{ github.actor }}', password: '${{ github.token }}' });
     const build = step(image, 'Build and Push');
-    expect(build.uses).toBe('docker/build-push-action@v7');
+    expect(build.uses).toMatch(/^docker\/build-push-action@[0-9a-f]{40}$/);
     expect(build.with).toMatchObject({
       context: '.',
       push: "${{ needs.verify.outputs.dry-run == 'false' }}",
@@ -820,7 +832,7 @@ describe('a version that is already published (image job)', { timeout: 30000 }, 
 
   it('attests what it pushed (or a re-run\'s published image that has no attestation yet), pushed to the registry too', () => {
     const attest = step(image, 'Attest the Image');
-    expect(attest.uses).toBe('actions/attest-build-provenance@v4');
+    expect(attest.uses).toMatch(/^actions\/attest-build-provenance@[0-9a-f]{40}$/);
     expect(attest.with).toEqual({
       'subject-name': '${{ steps.meta.outputs.image }}',
       'subject-digest': '${{ steps.build.outputs.digest || steps.existing.outputs.digest }}',

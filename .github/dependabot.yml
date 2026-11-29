@@ -1,0 +1,8 @@
+# Proposes pull requests that update the actions the workflows use, including the
+# commit SHAs release.yml pins (with the version in the comment next to each).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

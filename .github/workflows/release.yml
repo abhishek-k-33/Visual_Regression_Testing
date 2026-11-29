@@ -25,6 +25,9 @@
 #
 # The npm trusted publisher on npmjs.com names this file: keep the name release.yml.
 # RELEASING.md is the step-by-step checklist. tests/release.test.js checks this file.
+# Every action is pinned to a full commit SHA (the comment names its version): this
+# workflow can publish, so a moved action tag must not change what it runs. Dependabot
+# (.github/dependabot.yml) proposes updates.
 name: Release
 
 on:
@@ -67,13 +70,13 @@ jobs:
     steps:
       # The full history, so the main check below can see whether the tag is on main.
       - name: Checkout Repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 0
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -210,14 +213,14 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       # registry-url: npm's trusted publishing needs it set. No dependencies are
       # installed in this job (npm publish packs the files as they are).
       - name: Setup Node.js 24
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -296,7 +299,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -348,11 +351,11 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
         if: needs.verify.outputs.dry-run == 'false'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -400,7 +403,7 @@ jobs:
       - name: Build and Push
         id: build
         if: steps.existing.outputs.exists != 'true'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: ${{ needs.verify.outputs.dry-run == 'false' }}
@@ -446,7 +449,7 @@ jobs:
       # (Storage records are for organization repositories only.)
       - name: Attest the Image
         if: needs.verify.outputs.dry-run == 'false' && (steps.build.outputs.digest != '' || steps.attested.outputs.attested == 'false')
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.meta.outputs.image }}
           subject-digest: ${{ steps.build.outputs.digest || steps.existing.outputs.digest }}
