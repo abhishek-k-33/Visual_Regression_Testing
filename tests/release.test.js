@@ -87,10 +87,34 @@ esac
 `;
 
 const FAKE_GH = String.raw`#!/usr/bin/env bash
-# Fake gh: logs its arguments; "release view" and "api <GET ref>" exit as told.
+# Fake gh: logs its arguments. "release view" and "api .../git/ref/..." exit as told;
+# "api .../matching-refs/..." prints $FAKE_GH_TAGS (one ref per word); "api .../commits/<tag>"
+# prints $FAKE_GH_TAG_COMMIT; writes (--method) succeed.
 echo "gh $*" >> "$FAKE_LOG"
 if [ "$1 $2" = "release view" ]; then exit "$FAKE_GH_RELEASE_EXISTS"; fi
-if [ "$1" = api ] && [ "$2" != --method ]; then exit "$FAKE_GH_REF_EXISTS"; fi
+if [ "$1" = api ]; then
+  case "$*" in
+    *--method*) exit 0 ;;
+    *matching-refs*) for ref in $FAKE_GH_TAGS; do echo "$ref"; done; exit 0 ;;
+    *"/commits/"*) echo "$FAKE_GH_TAG_COMMIT"; exit 0 ;;
+    *) exit "$FAKE_GH_REF_EXISTS" ;;
+  esac
+fi
+exit 0
+`;
+
+const FAKE_DOCKER = String.raw`#!/usr/bin/env bash
+# Fake docker: logs its arguments. "buildx imagetools inspect" fails with
+# $FAKE_DOCKER_INSPECT_ERR if set, else prints a manifest with $FAKE_DOCKER_DIGEST
+# ({{ json .Manifest }}) or $FAKE_DOCKER_IMAGE_JSON ({{ json .Image }}).
+echo "docker $*" >> "$FAKE_LOG"
+if [ "$1 $2 $3" = "buildx imagetools inspect" ]; then
+  if [ -n "$FAKE_DOCKER_INSPECT_ERR" ]; then echo "$FAKE_DOCKER_INSPECT_ERR" >&2; exit 1; fi
+  case "$*" in
+    *.Manifest*) echo '{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"'"$FAKE_DOCKER_DIGEST"'"}' ;;
+    *.Image*) echo "$FAKE_DOCKER_IMAGE_JSON" ;;
+  esac
+fi
 exit 0
 `;
 
@@ -111,6 +135,7 @@ function createSandbox({ version = pkg.version } = {}) {
   fs.mkdirSync(sb.work);
   fs.writeFileSync(path.join(sb.bin, 'npm'), FAKE_NPM, { mode: 0o755 });
   fs.writeFileSync(path.join(sb.bin, 'gh'), FAKE_GH, { mode: 0o755 });
+  fs.writeFileSync(path.join(sb.bin, 'docker'), FAKE_DOCKER, { mode: 0o755 });
   fs.writeFileSync(sb.npmVersion, '11.6.2\n');
   fs.writeFileSync(path.join(sb.work, 'package.json'), JSON.stringify({ name: 'visual-ci', version }, null, 2));
   return sb;
@@ -137,13 +162,15 @@ async function runStep(sb, st, ctx, env = {}) {
   return { ...r, out: r.stdout + r.stderr, outputs: readOutputs(sb.output) };
 }
 
-/** What verify outputs for a version (as its guard step would). */
-const verified = (version, dryRun = 'false') => ({
+/** What verify outputs for a version (as its guard and newest steps would): the newest release unless told otherwise. */
+const verified = (version, dryRun = 'false', { newest = !version.includes('-'), newestInMajor = newest } = {}) => ({
   version,
   tag: `v${version}`,
   major: version.split('.')[0],
   prerelease: String(version.includes('-')),
-  'dry-run': dryRun
+  'dry-run': dryRun,
+  newest: String(newest),
+  'newest-in-major': String(newestInMajor)
 });
 
 /** Copies the files the image is built from (and the hash script) into `dest`. */
@@ -197,7 +224,7 @@ describe('release.yml: triggers, jobs and permissions', () => {
       expect(st.with || {}, st.name).not.toHaveProperty('token');
     }
     // The only token is the job's own GITHUB_TOKEN, for GHCR and the GitHub release.
-    expect(allExpressions(release).filter((e) => /token/.test(e))).toEqual(['github.token', 'github.token', 'github.token']);
+    expect(allExpressions(release).filter((e) => /token/.test(e))).toEqual(['github.token', 'github.token', 'github.token', 'github.token']);
   });
 
   it('pins every action to an existing major version, on Node 24 versions', () => {
@@ -263,7 +290,7 @@ describe('release.yml: the release environment', () => {
 describe('release.yml: the verify job', () => {
   it('checks the tag first, then installs, runs the whole test suite and checks the package', () => {
     expect(verify.steps.map((s) => s.id || s.name)).toEqual([
-      'Checkout Repository', 'Setup Node.js 24', 'version', 'The Tagged Commit Is on main', 'Install Node Dependencies',
+      'Checkout Repository', 'Setup Node.js 24', 'version', 'The Tagged Commit Is on main', 'newest', 'Install Node Dependencies',
       'Install Playwright Chromium', 'Run Test Suite', 'Check the Package Contents'
     ]);
     expect(step(verify, 'Install Node Dependencies').run).toBe('npm ci');
@@ -284,7 +311,8 @@ describe('release.yml: the verify job', () => {
 
   it('passes the guard\'s results on as job outputs', () => {
     expect(verify.outputs).toEqual(Object.fromEntries(
-      ['version', 'tag', 'major', 'prerelease', 'dry-run'].map((k) => [k, `\${{ steps.version.outputs.${k} }}`])
+      [...['version', 'tag', 'major', 'prerelease', 'dry-run'].map((k) => [k, `\${{ steps.version.outputs.${k} }}`]),
+        ...['newest', 'newest-in-major'].map((k) => [k, `\${{ steps.newest.outputs.${k} }}`])]
     ));
   });
 });
@@ -331,20 +359,27 @@ describe('release.yml: the image job', () => {
 });
 
 describe('release.yml: a dry run publishes and pushes nothing', () => {
-  const PUBLISHING = [[image, 'Log in to GHCR'], [image, 'Check the Published Image']];
+  const PUBLISHING = [[image, 'Log in to GHCR'], [image, 'Point the Moving Tags at the Published Image'], [image, 'Check the Published Image']];
 
   it.each([
     ['a manual run with the default (dry-run: true)', 'true'],
     ['any value other than exactly false', ''],
     ['an unexpected value', 'yes']
   ])('%s: GHCR login and the published-image check are skipped, the build does not push', (_, dryRun) => {
-    const ctx = contextFor({ event: 'workflow_dispatch', verifyOutputs: { ...verified(pkg.version), 'dry-run': dryRun } });
+    const ctx = contextFor({
+      event: 'workflow_dispatch',
+      verifyOutputs: { ...verified(pkg.version), 'dry-run': dryRun },
+      steps: { existing: { outputs: { exists: 'true' } }, meta: { outputs: { 'extra-tags': 'ghcr.io/abhishek-k-33/visual-ci:0' } } }
+    });
     for (const [job, name] of PUBLISHING) expect(shouldRunStep(step(job, name).if, ctx), name).toBe(false);
     expect(interpolate(step(image, 'Build and Push').with.push, ctx)).toBe('false');
   });
 
   it('a real release (dry-run: false) logs in and pushes', () => {
-    const ctx = contextFor({ verifyOutputs: verified(pkg.version) });
+    const ctx = contextFor({
+      verifyOutputs: verified(pkg.version),
+      steps: { existing: { outputs: { exists: 'true' } }, meta: { outputs: { 'extra-tags': 'ghcr.io/abhishek-k-33/visual-ci:0' } } }
+    });
     for (const [job, name] of PUBLISHING) expect(shouldRunStep(step(job, name).if, ctx), name).toBe(true);
     expect(interpolate(step(image, 'Build and Push').with.push, ctx)).toBe('true');
   });
@@ -592,14 +627,14 @@ describe('image tags and labels (image job)', { timeout: 30000 }, () => {
   let sb;
   afterEach(() => sb?.cleanup());
   const meta = step(image, 'Image Tags and Labels');
-  const run = async (version) => {
+  const run = async (version, newest) => {
     sb = createSandbox();
     copyImageSources(sb.work);
-    return runStep(sb, meta, contextFor({ verifyOutputs: verified(version) }));
+    return runStep(sb, meta, contextFor({ verifyOutputs: verified(version, 'false', newest) }));
   };
   const hashOf = async (dir) => (await exec('bash', [path.join(dir, 'scripts/image-source-hash.sh'), dir])).stdout.trim();
 
-  it('a full release: :<version>, :<major> and :latest', async () => {
+  it('the newest full release: :<version>, :<major> and :latest', async () => {
     const r = await run('0.9.1');
     expect(r.code, r.out).toBe(0);
     expect(r.outputs.tags.split('\n')).toEqual([
@@ -607,12 +642,26 @@ describe('image tags and labels (image job)', { timeout: 30000 }, () => {
       'ghcr.io/abhishek-k-33/visual-ci:0',
       'ghcr.io/abhishek-k-33/visual-ci:latest'
     ]);
+    expect(r.outputs['extra-tags'].split('\n')).toEqual(['ghcr.io/abhishek-k-33/visual-ci:0', 'ghcr.io/abhishek-k-33/visual-ci:latest']);
   });
 
   it('a prerelease: only :<version> (never :<major> or :latest)', async () => {
     const r = await run('1.0.0-rc.1');
     expect(r.code, r.out).toBe(0);
     expect(r.outputs.tags).toBe('ghcr.io/abhishek-k-33/visual-ci:1.0.0-rc.1');
+    expect(r.outputs['extra-tags']).toBe('');
+  });
+
+  it('an older line (0.9.5 after 1.0.0 exists): :0 moves, :latest stays', async () => {
+    const r = await run('0.9.5', { newest: false, newestInMajor: true });
+    expect(r.outputs.tags.split('\n')).toEqual(['ghcr.io/abhishek-k-33/visual-ci:0.9.5', 'ghcr.io/abhishek-k-33/visual-ci:0']);
+    expect(r.outputs['extra-tags']).toBe('ghcr.io/abhishek-k-33/visual-ci:0');
+  });
+
+  it('a re-run of an old release (0.9.1 after 0.9.2): neither :0 nor :latest moves back', async () => {
+    const r = await run('0.9.1', { newest: false, newestInMajor: false });
+    expect(r.outputs.tags).toBe('ghcr.io/abhishek-k-33/visual-ci:0.9.1');
+    expect(r.outputs['extra-tags']).toBe('');
   });
 
   it('OCI labels link the package to this repository; the source-hash label is what the action compares', async () => {
@@ -637,15 +686,142 @@ describe('image tags and labels (image job)', { timeout: 30000 }, () => {
   });
 });
 
+describe('is this the newest release (verify job)', { timeout: 30000 }, () => {
+  let sb;
+  beforeEach(() => { sb = createSandbox(); });
+  afterEach(() => sb.cleanup());
+  const newestStep = step(verify, 'newest');
+  const TAGS = 'refs/tags/v0 refs/tags/v0.9.0 refs/tags/v0.9.1 refs/tags/v0.9.2 refs/tags/v0.10.0-rc.1 refs/tags/v1.0.0 refs/tags/v1.2.0 refs/tags/v2.0.0-rc.1 refs/tags/vnext refs/tags/v1.10';
+  const run = (version, tags = TAGS) => runStep(sb, newestStep, contextFor({
+    steps: { version: { outputs: { version, prerelease: String(version.includes('-')) } } }
+  }), { FAKE_GH_TAGS: tags });
+
+  it('lists the v tags of the repository through the API', async () => {
+    await run('1.3.0');
+    expect(sb.calls()).toEqual([`gh api --paginate repos/${UPSTREAM}/git/matching-refs/tags/v --jq .[].ref`]);
+    expect(newestStep.env.GH_TOKEN).toBe('${{ github.token }}');
+  });
+
+  it.each([
+    ['1.3.0', 'newer than every tag', 'true', 'true'],
+    ['1.2.0', 'the newest tag itself (its own tag is listed)', 'true', 'true'],
+    ['1.1.5', 'an older 1.x', 'false', 'false'],
+    ['0.9.2', 'the newest 0.x, older than 1.x', 'false', 'true'],
+    ['0.9.1', 'a re-run of an old 0.x', 'false', 'false'],
+    ['1.10.0', 'numbers, not text (1.10 > 1.2)', 'true', 'true'],
+    ['2.0.0', 'newer than a 2.0.0 prerelease', 'true', 'true']
+  ])('%s (%s): newest %s, newest in its major %s', async (version, _, newest, inMajor) => {
+    const r = await run(version);
+    expect(r.code, r.out).toBe(0);
+    expect(r.outputs).toEqual({ newest, 'newest-in-major': inMajor });
+  });
+
+  it('a prerelease is never the newest, and needs no lookup', async () => {
+    const r = await run('2.0.0-rc.2');
+    expect(r.outputs).toEqual({ newest: 'false', 'newest-in-major': 'false' });
+    expect(sb.calls()).toEqual([]);
+  });
+
+  it('the first release (no tags yet) is the newest', async () => {
+    const r = await run('0.9.0', '');
+    expect(r.outputs).toEqual({ newest: 'true', 'newest-in-major': 'true' });
+  });
+});
+
+describe('a version that is already published (image job)', { timeout: 30000 }, () => {
+  let sb;
+  afterEach(() => sb?.cleanup());
+  const existing = step(image, 'Is This Version Already Published');
+  const retag = step(image, 'Point the Moving Tags at the Published Image');
+  const HASH = 'a'.repeat(64);
+  const DIGEST = `sha256:${'d'.repeat(64)}`;
+  const ctx = (dryRun = 'false', steps = {}) => contextFor({
+    verifyOutputs: verified('0.9.1', dryRun),
+    steps: { meta: { outputs: { image: 'ghcr.io/abhishek-k-33/visual-ci', 'source-hash': HASH, 'extra-tags': 'ghcr.io/abhishek-k-33/visual-ci:0\nghcr.io/abhishek-k-33/visual-ci:latest' } }, ...steps }
+  });
+  const labelled = (value) => JSON.stringify({ architecture: 'amd64', config: { Labels: { [SOURCE_LABEL]: value } } });
+  const run = (env, dryRun) => {
+    sb = createSandbox();
+    copyImageSources(sb.work);
+    fs.copyFileSync(path.join(REPO, 'scripts/image-info.sh'), path.join(sb.work, 'scripts/image-info.sh'));
+    return runStep(sb, existing, ctx(dryRun), { FAKE_DOCKER_DIGEST: DIGEST, ...env });
+  };
+
+  it('not published yet: exists=false, so it is built', async () => {
+    const r = await run({ FAKE_DOCKER_INSPECT_ERR: 'ERROR: ghcr.io/abhishek-k-33/visual-ci:0.9.1: not found' });
+    expect(r.code, r.out).toBe(0);
+    expect(r.outputs).toEqual({ exists: 'false' });
+    expect(shouldRunStep(step(image, 'Build and Push').if, ctx('false', { existing: { outputs: r.outputs } }))).toBe(true);
+  });
+
+  it('published from the same files (a re-run): exists=true with its digest, looked up without pulling, so nothing is built or pushed', async () => {
+    const r = await run({ FAKE_DOCKER_IMAGE_JSON: labelled(HASH) });
+    expect(r.code, r.out).toBe(0);
+    expect(r.outputs).toEqual({ exists: 'true', digest: DIGEST });
+    expect(r.stdout).toContain('is already published from the same files');
+    expect(sb.calls()).toEqual([
+      'docker buildx imagetools inspect ghcr.io/abhishek-k-33/visual-ci:0.9.1 --format {{ json .Manifest }}',
+      `docker buildx imagetools inspect ghcr.io/abhishek-k-33/visual-ci@${DIGEST} --format {{ json .Image }}`
+    ]);
+    expect(shouldRunStep(step(image, 'Build and Push').if, ctx('false', { existing: { outputs: r.outputs } }))).toBe(false);
+  });
+
+  it('reads the label from a multi-platform index too', async () => {
+    const index = JSON.stringify({ 'linux/amd64': JSON.parse(labelled(HASH)), 'linux/arm64': JSON.parse(labelled('x')) });
+    const r = await run({ FAKE_DOCKER_IMAGE_JSON: index });
+    expect(r.outputs).toEqual({ exists: 'true', digest: DIGEST });
+  });
+
+  it('published from other files: fails, never overwrites a published version', async () => {
+    const r = await run({ FAKE_DOCKER_IMAGE_JSON: labelled('b'.repeat(64)) });
+    expect(r.code).toBe(1);
+    expect(r.stdout).toContain('is already published, built from other files');
+    expect(r.outputs).toEqual({});
+  });
+
+  it('a lookup error fails a real release, and is only a notice in a dry run', async () => {
+    const real = await run({ FAKE_DOCKER_INSPECT_ERR: 'ERROR: unauthorized: authentication required' });
+    expect(real.code).toBe(1);
+    expect(real.stdout).toContain('could not look up ghcr.io/abhishek-k-33/visual-ci:0.9.1');
+    sb.cleanup();
+    const dry = await run({ FAKE_DOCKER_INSPECT_ERR: 'ERROR: unauthorized: authentication required' }, 'true');
+    expect(dry.code, dry.out).toBe(0);
+    expect(dry.outputs).toEqual({ exists: 'false' });
+  });
+
+  it('a re-run points only the moving tags this release may move at the published digest (registry to registry)', async () => {
+    sb = createSandbox();
+    const c = ctx('false', { existing: { outputs: { exists: 'true', digest: DIGEST } } });
+    expect(shouldRunStep(retag.if, c)).toBe(true);
+    const r = await runStep(sb, retag, c);
+    expect(r.code, r.out).toBe(0);
+    expect(sb.calls()).toEqual([
+      `docker buildx imagetools create --tag ghcr.io/abhishek-k-33/visual-ci:0 --tag ghcr.io/abhishek-k-33/visual-ci:latest ghcr.io/abhishek-k-33/visual-ci@${DIGEST}`
+    ]);
+    // Nothing to move (an older release): the step does not run.
+    const none = contextFor({ verifyOutputs: verified('0.9.1'), steps: { existing: { outputs: { exists: 'true' } }, meta: { outputs: { 'extra-tags': '' } } } });
+    expect(shouldRunStep(retag.if, none)).toBe(false);
+  });
+
+  it('the published-image check pulls and runs the digest that was built or found, with a timeout', () => {
+    const check = step(image, 'Check the Published Image');
+    expect(check.env.DIGEST).toBe('${{ steps.build.outputs.digest || steps.existing.outputs.digest }}');
+    expect(check.run).toContain('ref="$IMAGE@$DIGEST"');
+    expect(check.run).toContain('timeout 600 docker pull --quiet "$ref"');
+  });
+});
+
 describe('the GitHub release and the major tag (release job)', { timeout: 30000 }, () => {
   let sb;
   beforeEach(() => { sb = createSandbox(); });
   afterEach(() => sb.cleanup());
   const create = step(releaseJob, 'Create the GitHub Release');
   const move = step(releaseJob, 'Move the Major Tag');
-  const run = (st, version, { dryRun = 'false', releaseExists = false, refExists = false } = {}) => runStep(sb, st, contextFor({ verifyOutputs: verified(version, dryRun) }), {
+  const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
+  const run = (st, version, { dryRun = 'false', releaseExists = false, refExists = false, newest, tagCommit = COMMIT } = {}) => runStep(sb, st, contextFor({ verifyOutputs: verified(version, dryRun, newest) }), {
     FAKE_GH_RELEASE_EXISTS: releaseExists ? '0' : '1',
-    FAKE_GH_REF_EXISTS: refExists ? '0' : '1'
+    FAKE_GH_REF_EXISTS: refExists ? '0' : '1',
+    FAKE_GH_TAG_COMMIT: tagCommit
   });
 
   it('gets the job token through env', () => {
@@ -674,12 +850,13 @@ describe('the GitHub release and the major tag (release job)', { timeout: 30000 
     expect(r.stdout).toContain('already exists');
   });
 
-  it('moves an existing major tag to this commit (force)', async () => {
+  it('moves an existing major tag (force) to the commit the tag names, peeled through the API (annotated tags)', async () => {
     const r = await run(move, '0.9.1', { refExists: true });
     expect(r.code, r.out).toBe(0);
     expect(sb.calls()).toEqual([
+      `gh api repos/${UPSTREAM}/commits/v0.9.1 --jq .sha`,
       `gh api repos/${UPSTREAM}/git/ref/tags/v0`,
-      `gh api --method PATCH repos/${UPSTREAM}/git/refs/tags/v0 -f sha=c0ffee0000000000000000000000000000000000 -F force=true`
+      `gh api --method PATCH repos/${UPSTREAM}/git/refs/tags/v0 -f sha=${COMMIT} -F force=true`
     ]);
   });
 
@@ -687,9 +864,32 @@ describe('the GitHub release and the major tag (release job)', { timeout: 30000 
     const r = await run(move, '1.0.0');
     expect(r.code, r.out).toBe(0);
     expect(sb.calls()).toEqual([
+      `gh api repos/${UPSTREAM}/commits/v1.0.0 --jq .sha`,
       `gh api repos/${UPSTREAM}/git/ref/tags/v1`,
-      `gh api --method POST repos/${UPSTREAM}/git/refs -f ref=refs/tags/v1 -f sha=c0ffee0000000000000000000000000000000000`
+      `gh api --method POST repos/${UPSTREAM}/git/refs -f ref=refs/tags/v1 -f sha=${COMMIT}`
     ]);
+  });
+
+  it('fails without moving anything when the tag does not resolve to a commit', async () => {
+    const r = await run(move, '0.9.1', { refExists: true, tagCommit: '' });
+    expect(r.code).toBe(1);
+    expect(r.stdout).toContain('could not resolve v0.9.1 to a commit');
+    expect(sb.calls().some((c) => c.includes('--method'))).toBe(false);
+  });
+
+  it('never moves the major tag backwards (a newer release of that major exists)', async () => {
+    const r = await run(move, '0.9.1', { refExists: true, newest: { newest: false, newestInMajor: false } });
+    expect(r.code, r.out).toBe(0);
+    expect(sb.calls()).toEqual([]);
+    expect(r.stdout).toContain('A newer 0.x release exists: v0 stays where it is.');
+  });
+
+  it('an older line that is still the newest of its major (0.9.5 after 1.0.0): v0 moves, the release is not "Latest"', async () => {
+    const opts = { refExists: true, newest: { newest: false, newestInMajor: true } };
+    expect((await run(move, '0.9.5', opts)).code).toBe(0);
+    expect(sb.calls().at(-1)).toBe(`gh api --method PATCH repos/${UPSTREAM}/git/refs/tags/v0 -f sha=${COMMIT} -F force=true`);
+    expect((await run(create, '0.9.5', opts)).code).toBe(0);
+    expect(sb.calls().at(-1)).toBe(`gh release create v0.9.5 --repo ${UPSTREAM} --verify-tag --generate-notes --title v0.9.5 --latest=false`);
   });
 
   it('never moves the major tag for a prerelease', async () => {
