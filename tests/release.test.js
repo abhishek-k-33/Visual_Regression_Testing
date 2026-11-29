@@ -1062,6 +1062,22 @@ describe('RELEASING.md', () => {
     expect(dry).toBeLessThan(doc.indexOf('git push origin v0.9.0'));
   });
 
+  it('cites npm for the 2-day rule, bumps the version with npm version (README included), and explains retries, rollback and security keys', () => {
+    expect(doc).toContain('https://docs.npmjs.com/trusted-publishers');
+    expect(doc).toContain('"A newly created trusted publisher configuration must complete its first successful publish within 2 days."');
+    expect(doc).toMatch(/npm version 0\.9\.1 --no-git-tag-version\n\s+git commit -am "chore: release 0\.9\.1"/);
+    expect(doc).toContain('scripts/sync-readme-version.js');
+    expect(doc).not.toMatch(/replace `0\.9\.0` with `0\.9\.1`/);
+    expect(doc).toMatch(/\*\*Re-run failed jobs\*\*/);
+    expect(doc).toMatch(/^## Rolling back$/m);
+    expect(doc).toContain('npm deprecate visual-ci@0.9.1');
+    expect(doc).toMatch(/within \*\*72 hours\*\*/);
+    expect(doc).toMatch(/can \*\*never\*\* be published again/);
+    expect(doc).toMatch(/for \*\*24 hours\*\*/);
+    expect(doc).toContain('git tag -f v0 v0.9.0 && git push -f origin v0');
+    expect(doc).toMatch(/security key/);
+  });
+
   it('is not shipped in the npm package', () => {
     expect(pkg.files).not.toContain('RELEASING.md');
   });

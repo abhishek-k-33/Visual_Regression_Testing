@@ -21,7 +21,7 @@ npm has one catch: a trusted publisher can only be set up for a package that **a
 ### 1. Create an npm account with two-factor authentication
 
 1. Sign up at [npmjs.com/signup](https://www.npmjs.com/signup) and confirm your email.
-2. Turn on **two-factor authentication** (2FA): your avatar → **Account** → **Two-Factor Authentication** → *Enable 2FA*. Pick an authenticator app (or a security key). From then on, npm asks for a one-time code (an **OTP**, the 6-digit number in your app) whenever you publish.
+2. Turn on **two-factor authentication** (2FA): your avatar → **Account** → **Two-Factor Authentication** → *Enable 2FA*. Pick an **authenticator app** or a **security key** (a hardware key, or your phone or computer's passkey). From then on, npm asks you to confirm every publish: with an authenticator app it asks for a one-time code (an **OTP**, the 6-digit number in the app); with a security key it shows a link to open in the browser, where you touch the key.
 3. Check that the name is still free: [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) should say *not found*.
 
 ### 2. Publish 0.9.0 by hand
@@ -48,7 +48,7 @@ What each part does:
 - `npm pack --dry-run` prints the files the package would contain, without publishing anything. Read the list: only `package.json`, `README.md`, `LICENSE` and `.js`, `.ejs` and `.css` files under `src/` belong there (about 50 files).
 - `npm ci` installs exactly the dependency versions in `package-lock.json` (it deletes `node_modules` first, so nothing old is left over).
 - `npm test` runs the whole test suite. If any test fails, the `&&` stops here and nothing is published.
-- `npm publish --access public` uploads the package to npm. First it runs the `prepublishOnly` script, `node scripts/check-package.js`, which refuses to publish if the package would contain anything it shouldn't (only `src/` code, `README.md`, `LICENSE` and `package.json` are allowed; never `.env` files or databases), or any file that git does not track (a forgotten or git-ignored file under `src/` would otherwise be published, because npm's `files` list does not look at `.gitignore`). Then npm asks for your **OTP**: type the code from your authenticator app.
+- `npm publish --access public` uploads the package to npm. First it runs the `prepublishOnly` script, `node scripts/check-package.js`, which refuses to publish if the package would contain anything it shouldn't (only `src/` code, `README.md`, `LICENSE` and `package.json` are allowed; never `.env` files or databases), or any file that git does not track (a forgotten or git-ignored file under `src/` would otherwise be published, because npm's `files` list does not look at `.gitignore`). Then npm asks you to confirm: type the **OTP** from your authenticator app, or, with a security key, open the link it prints and touch the key.
 
 Check that it worked: [npmjs.com/package/visual-ci](https://www.npmjs.com/package/visual-ci) shows version 0.9.0, and `npm view visual-ci version` prints `0.9.0`.
 
@@ -69,7 +69,7 @@ Save it. The values must match exactly (upper and lower case too): npm compares 
 
 The environment matters: it is a GitHub setting (created in step 5) that only release tags (`v*`) may use. Without it, `release.yml` run from any branch or any tag (for example an edited copy on a branch) could publish. With it, npm only accepts the job that runs in the `release` environment, and GitHub only lets a `v*` tag run there.
 
-> **Do step 9 within 2 days.** A new trusted-publisher setting has to be used by a real publish within about two days, or npm drops it and you have to add it again.
+> **Do step 9 within 2 days.** npm's documentation ([docs.npmjs.com/trusted-publishers](https://docs.npmjs.com/trusted-publishers)) says: *"A newly created trusted publisher configuration must complete its first successful publish within 2 days."* Otherwise it stops working and you have to add it again.
 
 ### 4. Lock down publishing
 
@@ -164,10 +164,11 @@ This proves that trusted publishing works end to end (and it uses the trusted pu
    ```bash
    git switch main && git pull
    git switch -c release/0.9.1
-   npm version 0.9.1 --no-git-tag-version   # changes package.json and package-lock.json only
+   npm version 0.9.1 --no-git-tag-version
+   git commit -am "chore: release 0.9.1"
    ```
 
-   Then replace `0.9.0` with `0.9.1` in `README.md` (it pins `visual-ci@<version>` and `v<version>` in its commands): until every one is changed, `npm test` fails and lists the old versions it still finds. Commit (`chore: release 0.9.1`), push, open a pull request and merge it once CI is green.
+   `npm version` changes the version in `package.json` and `package-lock.json`, then runs the `version` script (`scripts/sync-readme-version.js`), which sets every version `README.md` pins (`visual-ci@0.9.0`, `visual-ci:0.9.0`, `...Testing@v0.9.0`) to the new one. `--no-git-tag-version` stops npm from committing and tagging by itself: you commit here, and the tag comes after the merge. Push, open a pull request and merge it once CI is green.
 
 2. Tag the merged commit and push the tag:
 
@@ -182,16 +183,29 @@ This proves that trusted publishing works end to end (and it uses the trusted pu
 
 ## Every later release
 
-1. Bump the version in a pull request (`npm version <x.y.z> --no-git-tag-version`, plus `README.md`), merge it.
+1. Bump the version in a pull request (`npm version <x.y.z> --no-git-tag-version`, which also updates `README.md`, then commit), merge it.
 2. `git switch main && git pull && git tag v<x.y.z> && git push origin v<x.y.z>`.
 
 A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `next` (so `npm i visual-ci` still installs the last full release), gets only the image tag `:1.0.0-rc.1`, is marked as a prerelease on GitHub, and does **not** move `v1`.
+
+**If a release job fails:** fix the cause if it was in a setting (an environment rule, npm's trusted publisher, a private package), then open the failed run and click **Re-run failed jobs**. That is the simplest retry: it runs the same tag again, and the jobs that already succeeded keep their result. Every step is safe to repeat (a published npm version is skipped, a published image is not rebuilt, an existing release is kept). If the fix needed a code change, that is a new version: bump it and tag again.
 
 **Try it first (dry run):** **Actions → Release → Run workflow** keeps *dry-run* ticked by default. It runs every check and builds the image, but publishes nothing to npm, pushes nothing to GHCR, and creates no release or tag. Only an unticked *dry-run* on a tag (pick the tag under *Use workflow from*) does a real release, for example to retry one that failed half-way: the steps that already worked are skipped (the npm version exists, the release exists).
 
 `v1` (and `uses: ...@v1`) comes with version 1.0.0.
 
 ---
+
+## Rolling back
+
+A release can't be undone completely: npm never lets a version number be used twice. What you can do:
+
+- **npm, the usual way: deprecate.** `npm deprecate visual-ci@0.9.1 "Broken: use 0.9.2"` keeps the version installable but shows the message to everyone who installs it. Undo with `npm deprecate visual-ci@0.9.1 ""`. Then release a fixed version.
+- **npm, only if really needed: unpublish.** `npm unpublish visual-ci@0.9.1` removes a version, but only within **72 hours** of publishing it and only if no other public package depends on it. The number `0.9.1` can **never** be published again, even after unpublishing. Unpublishing **every** version removes the package, and then nobody (you included) can publish under the name `visual-ci` for **24 hours**.
+- **The Docker image:** on GitHub, your profile → **Packages** → **visual-ci** → the list of versions, find the version, then **⋯** → **Delete version**. Once it is gone, actions of that version build their image instead (a notice says so). To point `:latest` or `:0` back at an older image without deleting anything: `docker buildx imagetools create --tag ghcr.io/abhishek-k-33/visual-ci:latest ghcr.io/abhishek-k-33/visual-ci:0.9.0` (needs `docker login ghcr.io` with a token that has `write:packages`). The action itself always pulls `:<its version>` and checks it, never `:latest` or `:0`, so those tags only matter to people who pull them by hand.
+- **The GitHub release:** edit it and tick *Set as a pre-release*, or delete it (the tag stays).
+- **The moving tag `v0`:** point it back at the previous release's commit by hand: `git fetch --tags && git tag -f v0 v0.9.0 && git push -f origin v0`. The workflow never moves it backwards by itself.
+- **A wrong version tag** (only before its release ran, or after rolling the rest back): `git push origin :refs/tags/v0.9.1 && git tag -d v0.9.1`. With the tag ruleset of step 5, only a repository admin can do this.
 
 ## Troubleshooting
 
@@ -206,7 +220,7 @@ A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `n
 - **"Tag v… is not allowed to deploy to release due to environment protection rules":** the environment's tag rule is missing or is not `v*` (step 5).
 - **"the tagged commit … is not on main"** in verify: the tag points at a commit that was never merged. Delete the tag (as below), merge the pull request, and tag the merged commit.
 - **"the tag v… does not match the package.json version …"** in verify: the tag points at a commit whose `package.json` has another version. Delete the wrong tag (`git push origin :refs/tags/v0.9.1` and `git tag -d v0.9.1`), bump the version in a pull request, merge, and tag the merged commit.
-- **The trusted publisher stopped working after a few days:** it expired because no publish used it within about 2 days. Add it again on npmjs.com (step 3) and release the next version soon after.
+- **The trusted publisher stopped working after a few days:** it expired because no publish used it within 2 days of creating it (npm's rule, see step 3). Add it again on npmjs.com (step 3) and release the next version soon after.
 - **`docker pull ghcr.io/abhishek-k-33/visual-ci:…` says "denied" or "unauthorized":** the package is still private (step 8).
 - **"… is already on npm: not publishing it again"** when you did not expect it: that version exists, and npm never allows publishing the same version twice. Bump to the next version.
-- **A job failed half-way:** fix the cause, then **Run workflow** on the same tag with *dry-run* unticked. Steps that are already done are skipped.
+- **A job failed half-way:** fix the cause, then **Re-run failed jobs** in that run (or **Run workflow** on the same tag with *dry-run* unticked). Steps that are already done are skipped.

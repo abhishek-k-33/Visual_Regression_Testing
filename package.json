@@ -57,7 +57,8 @@
     "docker:update-baselines": "docker compose run --rm runner node src/cli/index.js test --update-baselines",
     "test": "vitest run",
     "check:package": "node scripts/check-package.js",
-    "prepublishOnly": "node scripts/check-package.js"
+    "prepublishOnly": "node scripts/check-package.js",
+    "version": "node scripts/sync-readme-version.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
