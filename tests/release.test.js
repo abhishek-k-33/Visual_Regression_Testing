@@ -711,6 +711,17 @@ describe('RELEASING.md', () => {
     expect(doc).toContain('ENEEDAUTH');
   });
 
+  it('the first ever run of the workflow is a dry run on main, before any real tag', () => {
+    const dry = doc.search(/^### \d+\. Dry run first/m);
+    expect(dry).toBeGreaterThan(-1);
+    const section = doc.slice(dry, doc.indexOf('\n### ', dry + 4));
+    expect(section).toMatch(/Actions → Release → Run workflow/);
+    expect(section).toMatch(/`main`/);
+    expect(section).toMatch(/dry-run.*ticked/);
+    expect(section).toMatch(/green/);
+    expect(dry).toBeLessThan(doc.indexOf('git push origin v0.9.0'));
+  });
+
   it('is not shipped in the npm package', () => {
     expect(pkg.files).not.toContain('RELEASING.md');
   });

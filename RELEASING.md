@@ -65,13 +65,23 @@ On [npmjs.com](https://www.npmjs.com): open the package **visual-ci** → **Sett
 
 Save it. The values must match exactly (upper and lower case too): npm compares them with the workflow run that asks to publish.
 
-> **Do step 7 within 2 days.** A new trusted-publisher setting has to be used by a real publish within about two days, or npm drops it and you have to add it again.
+> **Do step 8 within 2 days.** A new trusted-publisher setting has to be used by a real publish within about two days, or npm drops it and you have to add it again.
 
 ### 4. Lock down publishing
 
 Still in the package **Settings** → **Publishing access**, choose **Require two-factor authentication and disallow tokens** and save. Now nobody can publish with a stolen npm token: only you by hand (with your OTP) and the trusted `release.yml` workflow.
 
-### 5. Push the tag v0.9.0
+### 5. Dry run first
+
+The very first run of the release workflow must not be a real one. After the pull request that adds `release.yml` is merged:
+
+1. On GitHub, open **Actions → Release → Run workflow**.
+2. Under *Use workflow from*, pick the branch `main`, and leave **dry-run** ticked (the default).
+3. Click **Run workflow** and wait until every job is green.
+
+A dry run does every check (tag guard, tests, package check, npm's view of the version) and builds the Docker image, but publishes nothing to npm, pushes nothing to GHCR and creates no release or tag. If a job is red, fix the cause in a pull request and run the dry run again before you push any tag.
+
+### 6. Push the tag v0.9.0
 
 This creates the Docker image, the GitHub release and the `v0` tag for 0.9.0. The npm step sees that 0.9.0 is already on npm and skips it (that is expected, not an error).
 
@@ -95,7 +105,7 @@ verify ──┬── npm ────┬── release
 - **image** builds the Docker image and pushes `ghcr.io/abhishek-k-33/visual-ci:0.9.0`, `:0` and `:latest`.
 - **release** creates the GitHub release *v0.9.0* (with notes generated from the merged pull requests) and creates the tag `v0`.
 
-### 6. Make the image public
+### 7. Make the image public
 
 The first push creates the image as a **private** package, so other people's workflows can't pull it yet (the action then quietly builds the image itself instead, which still works, only slower).
 
@@ -103,7 +113,7 @@ On GitHub: your profile → **Packages** → **visual-ci** → **Package setting
 
 Check it from any computer: `docker pull ghcr.io/abhishek-k-33/visual-ci:0.9.0` works without logging in.
 
-### 7. Release 0.9.1 through the workflow
+### 8. Release 0.9.1 through the workflow
 
 This proves that trusted publishing works end to end (and it uses the trusted publisher within its 2-day window).
 
@@ -150,6 +160,6 @@ A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `n
   - npm older than 11.5.1 (the job updates it; check the *Use npm 11.5.1 or Newer* step's log).
 - **"the tag v… does not match the package.json version …"** in verify: the tag points at a commit whose `package.json` has another version. Delete the wrong tag (`git push origin :refs/tags/v0.9.1` and `git tag -d v0.9.1`), bump the version in a pull request, merge, and tag the merged commit.
 - **The trusted publisher stopped working after a few days:** it expired because no publish used it within about 2 days. Add it again on npmjs.com (step 3) and release the next version soon after.
-- **`docker pull ghcr.io/abhishek-k-33/visual-ci:…` says "denied" or "unauthorized":** the package is still private (step 6).
+- **`docker pull ghcr.io/abhishek-k-33/visual-ci:…` says "denied" or "unauthorized":** the package is still private (step 7).
 - **"… is already on npm: not publishing it again"** when you did not expect it: that version exists, and npm never allows publishing the same version twice. Bump to the next version.
 - **A job failed half-way:** fix the cause, then **Run workflow** on the same tag with *dry-run* unticked. Steps that are already done are skipped.
