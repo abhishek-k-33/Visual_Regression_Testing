@@ -643,9 +643,10 @@ describe('importRuns', () => {
       const realRename = fs.renameSync;
       const crossDevice = [];
       vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
-        // The staging folder -> runs/<id> move crosses filesystems; renames within runs/ don't.
-        if (String(from).includes(`${path.sep}.import-`) && path.dirname(to) === path.join(storageRoot, 'runs') &&
-            !path.dirname(from).endsWith(`${path.sep}runs`)) {
+        // The staging folder -> runs/<id> move crosses filesystems; renames from inside runs/ don't.
+        const runsDir = path.join(storageRoot, 'runs');
+        if (String(from).includes(`${path.sep}.import-`) && path.dirname(to) === runsDir &&
+            !String(from).startsWith(`${runsDir}${path.sep}`)) {
           crossDevice.push(to);
           throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
         }
