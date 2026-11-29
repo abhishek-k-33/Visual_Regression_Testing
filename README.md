@@ -181,7 +181,7 @@ Visual Regression Testing Project/
     ├── server.test.js             # Express REST API and dashboard view tests (incl. route history)
     ├── serve.test.js              # visual-ci serve / startServer: free port, -c storageDir, PORT, SIGINT/SIGTERM, exit 2 cases
     ├── install-browsers.test.js   # visual-ci install-browsers: our Playwright's CLI, exact argv (fake spawn), --dry-run, exit codes
-    ├── init.test.js               # visual-ci init: flags and a fake terminal, config/workflow round-trip, no overwrite, YAML quoting, @v0/@v1
+    ├── init.test.js               # visual-ci init: flags and a fake terminal, config/workflow round-trip, no overwrite, rollback, lockfiles, YAML quoting, @v0/@v1
     ├── lazy-imports.test.js       # Loader hook breaks better-sqlite3 (package or binary) or Playwright: what still works, test warns once, import/serve exit 2
     ├── invocation.test.js         # cliCommand() and packageSpec: the command hints show (pinned npx visual-regression-ci@<version> where it is not installed)
     ├── package.test.js            # npm pack --dry-run: what ships, stray files left out, check-package.js refuses them; package.json, LICENSE
@@ -215,7 +215,7 @@ Visual Regression Testing Project/
 - **Node.js**: `v22.x` LTS or higher
 - **npm**: `10.x` or higher
 
-### Quick start in your project
+### Quick start in your project (from 1.0.0)
 
 ```bash
 npm i -D visual-regression-ci && npx visual-ci init   # npx runs the copy just installed
@@ -539,7 +539,7 @@ It serves the bundled demo site, runs the real CLI five times in a throwaway tem
 
 ### 8. Set Up a Project (`visual-ci init`)
 
-Creates `visual.config.json` and a GitHub Actions workflow for your project. Run it in your repository's root folder (GitHub only reads workflows from the root `.github/workflows/`).
+**From 1.0.0** (0.9.x has no `init`). Creates `visual.config.json` and a GitHub Actions workflow for your project. Run it in your repository's root folder (GitHub only reads workflows from the root `.github/workflows/`).
 
 ```text
 visual-ci init [options]
@@ -556,10 +556,10 @@ visual-ci init [options]
                            (default: visual.config.json)
 ```
 
-- **Questions or flags.** On a terminal it asks for every value not given as a flag; Enter keeps the `[default]`, and an invalid answer is asked again with the reason. Ctrl+C or the end of input (Ctrl+D) exits with `2` and writes nothing. When stdin is not a terminal (a script, CI), it needs `--yes`; without it, it exits with `2` and lists the flags. For example, where visual-ci is installed: `npx visual-ci init --yes --base-url http://localhost:8080 --routes /,/about --no-workflow`.
-- **Checked before writing.** The base URL must be `http://` or `https://`, without spaces, a username or password (both files are committed), `?` or `#` (each route is appended to it). Routes start with `/`; viewports look like `desktop:1440x900`. Newlines, other control characters and `${{` (which GitHub would evaluate) are refused in every value. The config then goes through the same validation `test` uses (e.g. two routes that would write the same screenshot file) before anything is written.
-- **Never overwrites.** If the config or the workflow already exists, it exits with `2`, names the file and writes nothing at all (there is no `--force`; move the file away, or pick another `--config`). Paths must stay inside the working directory, also through symbolic links.
-- **The workflow** runs on pull requests and on pushes to `main`, with `contents: read` and `pull-requests: write` (for the [pull request comment](#pull-request-comment)) and one concurrent run per pull request (a newer push cancels the older run). It checks out with `persist-credentials: false`, sets up Node.js 22, runs `npm ci`, starts your app in the background with the start command (passed to `bash -c` through an environment variable, so quotes or a `#` in it can't change the step) and runs the action with `base-url` and `wait-on` set to the base URL (and `config` when it is not `visual.config.json`). The action is pinned to the major version of the visual-ci you ran: `@v0` for 0.x, `@v1` from 1.0.0 (a prerelease pins its exact tag, which never moves `@v1`).
+- **Questions or flags.** On a terminal (stdin and stdout both) it asks for every value not given as a flag; Enter keeps the `[default]`, and an invalid answer is asked again with the reason. If the workflow file already exists, it says so before the first question and the workflow question defaults to no. Ctrl+C or the end of input (Ctrl+D) exits with `2` and writes nothing. Otherwise (a script, CI, output redirected) it needs `--yes`; without it, it exits with `2` and lists the flags. `--start-command` without the workflow (`--no-workflow`, or answering no) exits with `2`. For example, where visual-ci is installed: `npx visual-ci init --yes --base-url http://localhost:8080 --routes /,/about --no-workflow`.
+- **Checked before writing.** The base URL must be `http://` or `https://`, without spaces, a username or password (both files are committed), `?` or `#` (each route is appended to it). Routes start with `/`; viewports look like `desktop:1440x900`. Newlines, other control characters, lone surrogates and noncharacters are refused in every value, and `${{` (which GitHub would evaluate) in every value written to the workflow (base URL, start command, config path), before any question is asked. The config then goes through the same validation `test` uses (e.g. two routes that would write the same screenshot file) before anything is written.
+- **Never overwrites.** If the config or the workflow already exists, it exits with `2`, names the file and writes nothing at all (there is no `--force`; move the file away, or pick another `--config`). The same goes for a folder on the way that is a file or a symbolic link to nothing (e.g. `.github is a file, not a folder`). Paths must stay inside the working directory, also through symbolic links. Files are created with `O_EXCL`, and if a write fails (a full disk), the files and folders created so far are removed again.
+- **The workflow** runs on pull requests and on pushes to the default branch (origin's `HEAD`, from `git symbolic-ref refs/remotes/origin/HEAD`; `main` when that is unknown), with `contents: read` and `pull-requests: write` (for the [pull request comment](#pull-request-comment)) and one concurrent run per pull request (a newer push cancels the older run). It checks out with `persist-credentials: false`, sets up Node.js 22, installs the dependencies to match the lockfile (`npm ci` for `package-lock.json`; `corepack enable` and then `pnpm install --frozen-lockfile` or `yarn install --frozen-lockfile` for `pnpm-lock.yaml` or `yarn.lock`; `npm install` with a warning when there is a `package.json` but no lockfile; no install step, also with a warning, when there is neither), starts your app in the background with the start command (passed to `bash -c` through an environment variable, so quotes or a `#` in it can't change the step) and runs the action with `base-url` and `wait-on` set to the base URL (and `config` when it is not `visual.config.json`). The action is pinned to the major version of the visual-ci you ran: `@v0` for 0.x, `@v1` from 1.0.0 (a prerelease pins its exact tag, which never moves `@v1`).
 - **Baselines.** The workflow's check fails until baselines are committed. Create them with the same Docker image CI uses, or fonts and anti-aliasing differ: run the workflow once with `update-baselines: true` and `upload-artifact: always` and commit the PNGs from the artifact, or render them locally in the image (see [Baselines in your repo](#baselines-in-your-repo)). `visual-ci test --update-baselines` on your machine gives you baselines for local checks.
 - **`.gitignore`.** It prints the lines to add (`storage/runs/`, `storage/*.sqlite*`, `storage/.upload-*`, and the approval temp files in `storage/baselines/`), but never changes `.gitignore` itself.
 
@@ -895,7 +895,7 @@ The concurrency group `release` runs one release at a time and never cancels one
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 1187 Vitest unit, integration & browser tests
+# Run all 1211 Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -928,7 +928,7 @@ node tests/verify-phase-5.js
  ✓ tests/json-target.test.js (7 tests)
  ✓ tests/capture-errors.test.js (8 tests)
  ✓ tests/install-browsers.test.js (8 tests)
- ✓ tests/init.test.js (69 tests)
+ ✓ tests/init.test.js (93 tests)
  ✓ tests/invocation.test.js (12 tests)
  ✓ tests/lazy-imports.test.js (14 tests)
  ✓ tests/package.test.js (19 tests)
@@ -960,7 +960,7 @@ node tests/verify-phase-5.js
  ✓ tests/keyboard-ui.test.js (20 tests)
 
  Test Files  42 passed (42)
-      Tests  1187 passed (1187)
+      Tests  1211 passed (1211)
 ```
 
 ---
