@@ -647,7 +647,7 @@ Clicking or tabbing into a card also makes it the current one. Shortcuts are ign
 The repository is also a GitHub Action (`action.yml`). It runs `visual-ci test` against an app your job has already started, inside this project's Docker image (the same fonts and rendering as your committed baselines), writes the step summary, and uploads the run's screenshots and diffs as an artifact you can import into the dashboard. On pull requests it keeps one comment with the result up to date (see [Pull request comment](#pull-request-comment)).
 
 ```yaml
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: npm ci
       - run: npm start &                           # start your app in the background
       - uses: abhishek-k-33/Visual_Regression_Testing@v0
@@ -674,7 +674,7 @@ jobs:
   visual:
     runs-on: ubuntu-latest  # Linux only
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false  # the workspace is mounted into the browser container
       - uses: actions/setup-node@v4

@@ -348,7 +348,7 @@ jobs:
   visual:
     runs-on: ubuntu-latest # the action needs a Linux runner
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false # the workspace is mounted into the browser container
       - uses: actions/setup-node@v4

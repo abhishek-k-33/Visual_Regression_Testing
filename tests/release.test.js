@@ -243,7 +243,7 @@ describe('release.yml: triggers, jobs and permissions', () => {
     const pinned = lines.map((l) => l.match(/uses: ([\w.-]+\/[\w.-]+)@[0-9a-f]{40} # (v\d+)\.\d+\.\d+$/)).map((m, i) => (m ? `${m[1]}@${m[2]}` : lines[i]));
     expect([...new Set(pinned)].sort()).toEqual([
       'actions/attest-build-provenance@v4',
-      'actions/checkout@v6',
+      'actions/checkout@v7',
       'actions/setup-node@v6',
       'docker/build-push-action@v7',
       'docker/login-action@v4',
