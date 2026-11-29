@@ -12,7 +12,11 @@ FROM mcr.microsoft.com/playwright:v1.64.1-noble
 # Set working directory
 WORKDIR /app
 
-# Install standard Linux typography packages to guarantee cross-OS rendering consistency
+# Install standard Linux typography packages to guarantee cross-OS rendering consistency.
+# Their versions are not pinned: Ubuntu removes superseded versions from noble-updates,
+# so a pinned version would break the build later. Two builds on different days can
+# therefore differ slightly; baselines should come from the same image the checks use
+# (the published ghcr.io/abhishek-k-33/visual-ci:<version>, or the same local build).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-noto-color-emoji \
     fonts-liberation \

@@ -1,7 +1,8 @@
 import { Buffer } from 'node:buffer';
+import fs from 'node:fs';
 import { mdCode, sanitizeForDisplay, truncate } from '../shared/text.js';
 import { readReport } from './actionReport.js';
-import { IMPORT_PACKAGE_SPEC } from '../shared/packageSpec.js';
+import { npxCommand, packageSpec } from '../shared/packageSpec.js';
 
 export { mdCode };
 
@@ -34,8 +35,31 @@ export const MAX_COMMENT_LENGTH = 60000;
 export const MAX_TABLE_ROWS = 50;
 /** A route or viewport longer than this (in code points) is shortened in the table. */
 export const MAX_CELL_LENGTH = 2000;
-/** Where the import command in the comment gets visual-ci from (see src/shared/packageSpec.js). */
-export { IMPORT_PACKAGE_SPEC };
+/**
+ * The version of this copy of visual-ci: package.json two folders up from this file.
+ * That holds in a checkout, in the npm package, and in the action's read-only scripts
+ * copy ($RUNNER_TEMP/visual-ci-scripts: src/ci, src/shared and package.json), which is
+ * where the comment step loads this module from. Null if it can't be read.
+ *
+ * @param {URL|string} [file]
+ * @returns {string|null}
+ */
+export function readOwnVersion(file = new URL('../../package.json', import.meta.url)) {
+  try {
+    const version = JSON.parse(fs.readFileSync(file, 'utf8')).version;
+    return typeof version === 'string' ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where the import command in the comment gets visual-ci from: `visual-ci@<this
+ * version>` on npm (see src/shared/packageSpec.js), the version that wrote the result.
+ * Null when the version can't be read; the comment then has no import snippet.
+ */
+const OWN_VERSION = readOwnVersion();
+export const IMPORT_PACKAGE_SPEC = packageSpec(OWN_VERSION);
 export const MAX_ERROR_MESSAGE_LENGTH = 500;
 export const DEFAULT_BOT_LOGIN = 'github-actions[bot]';
 /** Every output the comment step sets (action.yml maps its outputs onto these). */
@@ -172,11 +196,17 @@ function tableRow(s) {
   return `| ${status} | ${cell(s.route)} | ${cell(s.viewport)} | ${mismatch} |`;
 }
 
-/** The shell command that downloads the artifact and imports it (only fixed, validated parts). */
-export function importCommand({ runId, repo, artifactName }) {
+/**
+ * The shell command that downloads the artifact and imports it (only fixed, validated
+ * parts), with visual-ci pinned to `version` (default: this copy's). Null without a
+ * release version: never an unpinned `npx visual-ci`.
+ */
+export function importCommand({ runId, repo, artifactName, version = OWN_VERSION }) {
+  const npx = npxCommand(version);
+  if (!npx) return null;
   const dir = `vrt-${runId}`;
   return `gh run download ${runId} -R ${repo} -n ${shQuote(artifactName)} -D ${dir} && ` +
-    `npx -y -p ${IMPORT_PACKAGE_SPEC} visual-ci import ${dir}`;
+    `${npx} import ${dir}`;
 }
 
 /**
@@ -192,10 +222,11 @@ export function importCommand({ runId, repo, artifactName }) {
  * @param {string|number} [options.runId] - The workflow run id, for the import snippet
  * @param {string} [options.headSha] - The pull request's head commit
  * @param {boolean} [options.uploadFailed] - The artifact upload failed (the job then fails)
+ * @param {string|null} [options.version] - visual-ci version for the import snippet (default: this copy's)
  * @param {Date} [options.now]
  * @returns {string} At most MAX_COMMENT_LENGTH UTF-8 bytes, the marker always on the first line
  */
-export function renderComment(report, { artifactUrl, runUrl, repo, runId, headSha, commentId = 'default', artifactName, uploadFailed = false, now } = {}) {
+export function renderComment(report, { artifactUrl, runUrl, repo, runId, headSha, commentId = 'default', artifactName, uploadFailed = false, version = OWN_VERSION, now } = {}) {
   const marker = stickyMarker(commentId);
   const r = normalize(report);
   const head = [marker, ...headline(r, commentId, uploadFailed === true)];
@@ -230,7 +261,8 @@ export function renderComment(report, { artifactUrl, runUrl, repo, runId, headSh
       tail.push('', 'The artifact holds the screenshots taken before the error, for debugging only: it has no `run.json` and cannot be imported.');
     } else if (typeof repo === 'string' && REPO.test(repo) && /^\d{1,20}$/.test(String(runId ?? '')) &&
                typeof artifactName === 'string' && ARTIFACT_NAME.test(artifactName)) {
-      tail.push('', 'Review it in your local dashboard:', '', '```sh', importCommand({ runId, repo, artifactName }), '```');
+      const command = importCommand({ runId, repo, artifactName, version });
+      if (command) tail.push('', 'Review it in your local dashboard:', '', '```sh', command, '```');
     }
   }
   const sha = typeof headSha === 'string' && SHA.test(headSha) ? `commit ${mdCode(headSha.slice(0, 7), { table: false })} · ` : '';

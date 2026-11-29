@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { ALLOWED, packageProblems } from '../scripts/check-package.js';
 
 // What `npm publish` would ship. `npm pack --dry-run --json` lists the files without
@@ -213,6 +213,47 @@ describe('stray files under src/ are never published', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 60000);
+
+  it('refuses a packed file that git does not track (an ignored or forgotten src/x.js): the files allowlist ignores .gitignore', async () => {
+    const dir = packageCopy();
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    const git = (...args) => execFileSync('git', args, { cwd: dir, env: gitEnv, stdio: 'pipe' });
+    try {
+      fs.writeFileSync(path.join(dir, '.gitignore'), 'src/x.js\n');
+      fs.writeFileSync(path.join(dir, 'src/x.js'), 'export const local = 1;\n');
+      git('init', '-q');
+      git('add', '-A');
+      expect(String(git('ls-files', 'src/x.js'))).toBe(''); // ignored, so never added
+      const { code, out } = await exec(process.execPath, [CHECK, dir], process.cwd());
+      expect(code, out).toBe(1);
+      expect(out).toContain('  - src/x.js: not tracked by git');
+      // Tracked: accepted.
+      git('add', '-f', 'src/x.js');
+      const ok = await exec(process.execPath, [CHECK, dir], process.cwd());
+      expect(ok.code, ok.out).toBe(0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  it('refuses to check a folder that is not a git checkout', async () => {
+    const dir = packageCopy();
+    try {
+      const { code, out } = await exec(process.execPath, [CHECK, dir], process.cwd());
+      expect(code).toBe(1);
+      expect(out).toContain('not a git checkout');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  it('packageProblems: files outside the tracked set, except package.json, README.md and LICENSE', () => {
+    const tracked = new Set(['src/cli/index.js']);
+    expect(packageProblems(['package.json', 'README.md', 'LICENSE', 'src/cli/index.js'], { tracked })).toEqual([]);
+    expect(packageProblems(['src/cli/index.js', 'src/extra.js'], { tracked })).toEqual([
+      'src/extra.js: not tracked by git (an ignored or new file): commit it, or remove it'
+    ]);
+  });
 
   it('packageProblems: secrets and databases anywhere, anything outside the allowlist, test files, a missing bin', () => {
     expect(packageProblems(['package.json', 'README.md', 'LICENSE', 'src/cli/index.js', 'src/server/views/index.ejs', 'src/server/public/css/styles.css'],

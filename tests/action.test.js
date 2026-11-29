@@ -30,6 +30,7 @@ const action = readYaml('action.yml');
 const workflow = readYaml('.github/workflows/visual-ci.yml');
 const selftest = readYaml('.github/workflows/action-selftest.yml');
 const readme = fs.readFileSync('README.md', 'utf8');
+const PKG_VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
 const steps = action.runs.steps;
 const stepById = (id) => steps.find((s) => s.id === id);
 const stepByName = (name) => steps.find((s) => s.name === name);
@@ -651,10 +652,28 @@ describe('README documents the action', () => {
 
   it('has a "Use it in your repo (GitHub Action)" section with a usage snippet', () => {
     expect(section).not.toBe('');
-    expect(section).toContain('uses: abhishek-k-33/Visual_Regression_Testing@v1');
+    expect(section).toContain('uses: abhishek-k-33/Visual_Regression_Testing@v0');
+    expect(section).not.toMatch(/uses: abhishek-k-33\/Visual_Regression_Testing@(v1|main)\b/); // @v1 comes with 1.0.0
+    expect(section).toMatch(/`@v1` comes with version 1\.0\.0; until then use `@v0`/);
     expect(section).toMatch(/base-url:/);
     expect(section).toMatch(/wait-on:/);
     expect(section).toMatch(/@main/);
+  });
+
+  it('explains the published image: pulled when used from a release (about 45 s saved), built for uses: ./ and unreleased commits', () => {
+    expect(section).toMatch(/saves about 45 s per job/);
+    expect(section).toContain('ghcr.io/abhishek-k-33/visual-ci:<version>');
+    expect(section).toMatch(/`@main` or a commit after a release builds its own image, as does `uses: \.\/`/);
+    expect(section).toContain('io.github.abhishek-k-33.visual-ci.source-sha256');
+  });
+
+  it('says what a pin does not pin (the pulled image), how the image is verified, and the image: build opt-out', () => {
+    expect(section).not.toMatch(/can't change under you/);
+    expect(section).toMatch(/Neither pins the Docker image the action pulls/);
+    expect(section).toContain('gh attestation verify oci://ghcr.io/abhishek-k-33/visual-ci@<digest> --repo abhishek-k-33/Visual_Regression_Testing --signer-workflow abhishek-k-33/Visual_Regression_Testing/.github/workflows/release.yml');
+    expect(section).toMatch(/`image: build` always builds/);
+    expect(section).toMatch(/^\| `image` \| .*`build`: always build/m);
+    expect(section).toMatch(/can render slightly differently/);
   });
 
   it('installs and starts the app in separate steps (npm ci must not race wait-on)', () => {
@@ -684,21 +703,28 @@ describe('README documents the action', () => {
     expect(section).not.toMatch(/Pull request comments are not part of the action yet/);
   });
 
-  it('never tells anyone to run a bare `npx visual-ci` (an npm name that is not ours) where it is not installed, and says the package is unpublished', () => {
-    // `npx visual-ci` only appears where visual-ci is installed (npx then runs that local
-    // copy): in the "Install as a package" section, after the warning, or on a line that
-    // says so. `npx -y visual-ci` (fetch from the registry without asking) never appears.
-    expect(readme).not.toMatch(/npx -y visual-ci\b/);
+  it('installs from npm, and never tells anyone to run an unpinned `npx visual-ci` where it is not installed', () => {
     const install = readme.slice(readme.indexOf('### Install as a package'), readme.indexOf('### Installation (from a checkout'));
-    expect(install).toMatch(/\*\*Not on npm yet\.\*\*/);
-    expect(install).toContain('npm i -D github:abhishek-k-33/Visual_Regression_Testing');
-    expect(install).toMatch(/never run `npx visual-ci` in a folder where it is \*\*not\*\* installed/);
+    expect(install).toMatch(/^npm i -D visual-ci$/m);
+    expect(install).toMatch(/^npx visual-ci install-browsers\b/m);
+    expect(install).toMatch(/\*\*0\.9\.x is a pre-1\.0 release\.\*\*/);
+    expect(readme).not.toMatch(/Not on npm yet|not published yet|github:abhishek-k-33\/Visual_Regression_Testing/);
+    // npx -y (download without asking) only ever with an exact version (or the <version> placeholder).
+    expect(readme).not.toMatch(/npx -y (-p \S+ )?visual-ci(?!@(\d+\.\d+\.\d+|<version>))/);
+    // A plain `npx visual-ci` only where visual-ci is installed: the install section, or a line that says so.
     const outside = readme.replace(install, '').split('\n').filter((line) => /npx visual-ci\b/.test(line));
     expect(outside.length).toBeGreaterThan(0);
-    for (const line of outside) expect(line, line).toMatch(/installed|never a bare/);
+    for (const line of outside) expect(line, line).toMatch(/installed/);
     expect(fs.readFileSync('src/server/public/js/import-upload.js', 'utf8')).not.toMatch(/npx (-y )?visual-ci\b/);
-    expect(readme).toContain('npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci import');
-    expect(readme).toMatch(/npm package is \*\*not published yet\*\*/);
+    expect(readme).toContain(`npx -y visual-ci@${PKG_VERSION} import`);
+  });
+
+  it('every pinned version in the README is the package.json version (bump it with each release)', () => {
+    const pins = [...readme.matchAll(/visual-ci[@:](\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g)].map((m) => m[1]);
+    const tags = [...readme.matchAll(/(?:@|#)v(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]);
+    expect(pins.length).toBeGreaterThanOrEqual(4);
+    const stale = [...pins, ...tags].filter((v) => v !== PKG_VERSION);
+    expect(stale, `README pins other versions than ${PKG_VERSION}`).toEqual([]);
   });
 
   it('documents pull_request only, duplicates with a concurrency group, and PAT / App tokens', () => {
@@ -732,6 +758,16 @@ const args = process.argv.slice(2);
 const entry = { args };
 let status = Number(process.env.FAKE_DOCKER_EXIT || 0);
 if (args[0] === 'run' && process.env.FAKE_DOCKER_RUN_EXIT) status = Number(process.env.FAKE_DOCKER_RUN_EXIT);
+if (args[0] === 'pull' && process.env.FAKE_DOCKER_PULL_EXIT) status = Number(process.env.FAKE_DOCKER_PULL_EXIT);
+// "image inspect --format ..." prints the image's source-hash label (FAKE_DOCKER_LABEL).
+if (args[0] === 'image' && args[1] === 'inspect') process.stdout.write((process.env.FAKE_DOCKER_LABEL || '') + '\n');
+// "buildx imagetools inspect <ref> --format ...": the registry's view, without a pull.
+// FAKE_DOCKER_INSPECT_ERR fails it; .Manifest gives FAKE_DOCKER_DIGEST, .Image the label.
+if (args[0] === 'buildx' && args[1] === 'imagetools' && args[2] === 'inspect') {
+  if (process.env.FAKE_DOCKER_INSPECT_ERR) { console.error(process.env.FAKE_DOCKER_INSPECT_ERR); status = 1; }
+  else if (args.includes('{{ json .Manifest }}')) process.stdout.write(JSON.stringify({ digest: process.env.FAKE_DOCKER_DIGEST || 'sha256:' + 'd'.repeat(64) }) + '\n');
+  else process.stdout.write(JSON.stringify({ architecture: 'amd64', config: { Labels: { 'io.github.abhishek-k-33.visual-ci.source-sha256': process.env.FAKE_DOCKER_LABEL || '' } } }) + '\n');
+}
 if (args[0] === 'run') {
   const mounts = [];
   const envs = [];
@@ -796,6 +832,13 @@ fs.appendFileSync(process.env.FAKE_DOCKER_LOG, JSON.stringify(entry) + '\n');
 process.exit(status);
 `;
 
+const FAKE_GH = String.raw`#!/usr/bin/env node
+// Fake gh: logs each call to FAKE_GH_LOG; exits FAKE_GH_EXIT (default 0).
+const fs = require('fs');
+fs.appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify({ args: process.argv.slice(2), token: process.env.GH_TOKEN || '' }) + '\n');
+process.exit(Number(process.env.FAKE_GH_EXIT || 0));
+`;
+
 /**
  * Where Playwright keeps its browsers (the CLI runs with a different HOME, as in the
  * action, so it must be told). Resolved by Playwright itself, so it works on macOS too;
@@ -833,8 +876,25 @@ const readOutputs = (file) => Object.fromEntries(
   })
 );
 
-/** A throwaway runner: workspace, RUNNER_TEMP (with the runner's command files), fake docker on PATH. Never the repository's storage/. */
-function createRunner() {
+/** What the action's image step reads from its own folder: its scripts, package.json, and what the image is built from. */
+function copyActionFolder(dest) {
+  for (const f of ['Dockerfile', '.dockerignore', 'package.json', 'package-lock.json', 'visual.config.json']) {
+    fs.mkdirSync(dest, { recursive: true });
+    fs.copyFileSync(path.join(REPO, f), path.join(dest, f));
+  }
+  fs.cpSync(path.join(REPO, 'src'), path.join(dest, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(dest, 'scripts'), { recursive: true });
+  for (const f of ['scripts/image-source-hash.sh', 'scripts/image-info.sh']) fs.copyFileSync(path.join(REPO, f), path.join(dest, f));
+}
+
+/**
+ * A throwaway runner: workspace, RUNNER_TEMP (with the runner's command files), fake
+ * docker on PATH. Never the repository's storage/. The action folder is a copy of this
+ * repository's action files: inside the workspace by default (uses: ./, so the image is
+ * always built), or with `remote: true` outside it, where the runner keeps downloaded
+ * actions (uses: owner/repo@ref).
+ */
+function createRunner({ remote = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vrt-action-'));
   // The fake docker parses "-v host:container" like docker: a ':' in a path would break it.
   expect(root, 'temp paths must not contain ":"').not.toContain(':');
@@ -846,19 +906,24 @@ function createRunner() {
     bin: path.join(root, 'bin'),
     home: path.join(root, 'container-home'),
     dockerLog: path.join(root, 'docker.log'),
+    ghLog: path.join(root, 'gh.log'),
     stepSummary: path.join(commands, 'step_summary_1'),
     githubEnv: path.join(commands, 'set_env_1'),
     steps: {},
     uploads: [],
     dockerCalls: () => (fs.existsSync(runner.dockerLog) ? fs.readFileSync(runner.dockerLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
-    actionPath: REPO, // github.action_path / GITHUB_ACTION_PATH
+    ghCalls: () => (fs.existsSync(runner.ghLog) ? fs.readFileSync(runner.ghLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []),
+    // github.action_path / GITHUB_ACTION_PATH
+    actionPath: remote ? path.join(root, '_actions', 'abhishek-k-33', 'Visual_Regression_Testing', 'v0') : path.join(root, 'workspace', '_action'),
     cleanup: () => {
       execFileSync('chmod', ['-R', 'u+w', root]); // the action's read-only scripts copy
       fs.rmSync(root, { recursive: true, force: true });
     }
   };
   for (const dir of [runner.workspace, commands, runner.bin, runner.home]) fs.mkdirSync(dir, { recursive: true });
+  copyActionFolder(runner.actionPath);
   fs.writeFileSync(path.join(runner.bin, 'docker'), FAKE_DOCKER, { mode: 0o755 });
+  fs.writeFileSync(path.join(runner.bin, 'gh'), FAKE_GH, { mode: 0o755 });
   fs.writeFileSync(runner.stepSummary, '');
   fs.writeFileSync(runner.githubEnv, '');
   return runner;
@@ -870,7 +935,7 @@ function contextFor(runner, inputs) {
   const stepsCtx = {};
   for (const [id, { __outcome, ...outputs }] of Object.entries(runner.steps)) stepsCtx[id] = { outputs, outcome: __outcome, conclusion: __outcome };
   // __event: the triggering event (github.event_name); push unless a test says otherwise.
-  return { inputs: withDefaults, steps: stepsCtx, runner: { os: inputs.__os || 'Linux', temp: runner.temp }, github: { action_path: runner.actionPath, event_name: inputs.__event || 'push' } };
+  return { inputs: withDefaults, steps: stepsCtx, runner: { os: inputs.__os || 'Linux', temp: runner.temp }, github: { action_path: runner.actionPath, event_name: inputs.__event || 'push', token: 'ghs_job_token' } };
 }
 
 /** Base environment of a step on the runner (what GitHub sets), plus the step's own env: from action.yml. */
@@ -890,6 +955,7 @@ function stepEnv(runner, step, inputs, extra = {}) {
     GITHUB_STEP_SUMMARY: runner.stepSummary,
     GITHUB_ENV: runner.githubEnv,
     FAKE_DOCKER_LOG: runner.dockerLog,
+    FAKE_GH_LOG: runner.ghLog,
     FAKE_DOCKER_APP: REPO,
     FAKE_DOCKER_HOME: runner.home,
     FAKE_DOCKER_BROWSERS: HOST_BROWSERS || '',
@@ -1155,8 +1221,8 @@ describe('action steps (bash, with a fake docker)', { timeout: 60000 }, () => {
       ['artifact-name with a slash', { 'artifact-name': 'a/b' }, 'artifact-name may only contain'],
       ['retention-days too high', { 'retention-days': '91' }, 'retention-days must be a whole number from 1 to 90'],
       ['retention-days zero', { 'retention-days': '0' }, 'retention-days must be a whole number from 1 to 90'],
-      ['image starting with a dash', { image: '--help' }, 'image must be an image reference'],
-      ['image with a space', { image: 'a b' }, 'image must be an image reference'],
+      ['image starting with a dash', { image: '--help' }, 'image must be build or an image reference'],
+      ['image with a space', { image: 'a b' }, 'image must be build or an image reference'],
       ['comment not a boolean', { comment: 'yes' }, 'comment must be true or false.'],
       ['comment-id empty', { 'comment-id': '' }, "comment-id may only contain letters, digits, '.', '_' and '-' (at most 64)."],
       ['comment-id with a space', { 'comment-id': 'a b' }, 'comment-id may only contain'],
@@ -1273,7 +1339,7 @@ describe('action steps (bash, with a fake docker)', { timeout: 60000 }, () => {
       const r = await runBashStep(runner, stepById('image'), {});
       expect(r.code).toBe(0);
       expect(r.outputs).toEqual({ ref: 'visual-ci-action:local', scripts: scriptsDir() });
-      expect(runner.dockerCalls().map((c) => c.args)).toEqual([['build', '-t', 'visual-ci-action:local', REPO]]);
+      expect(runner.dockerCalls().map((c) => c.args)).toEqual([['build', '-t', 'visual-ci-action:local', runner.actionPath]]);
     });
 
     it('pulls a prebuilt image instead', async () => {
@@ -1287,6 +1353,198 @@ describe('action steps (bash, with a fake docker)', { timeout: 60000 }, () => {
       const r = await runBashStep(runner, stepById('image'), {}, { FAKE_DOCKER_EXIT: '1' });
       expect(r.code).toBe(1);
       expect(r.outputs.ref).toBeUndefined();
+    });
+
+    describe('which image: published, built, or the image input', () => {
+      const PUBLISHED = `ghcr.io/abhishek-k-33/visual-ci:${PKG_VERSION}`;
+      const LABEL = 'io.github.abhishek-k-33.visual-ci.source-sha256';
+      const BUILD = () => ['build', '-t', 'visual-ci-action:local', runner.actionPath];
+      const sourceHash = async (dir) => {
+        const r = await exec('bash', [path.join(dir, 'scripts/image-source-hash.sh'), dir]);
+        expect(r.code, r.stderr).toBe(0);
+        return r.stdout.trim();
+      };
+      const remote = async () => {
+        runner.cleanup();
+        runner = createRunner({ remote: true });
+        return sourceHash(runner.actionPath);
+      };
+      const prepare = (inputs = {}, env = {}) => runBashStep(runner, stepById('image'), inputs, env);
+      // A PATH with the fake docker and the real tools the step needs, but no gh at all.
+      const toolsPathWithout = (missing) => {
+        const dir = path.join(runner.root, 'tools');
+        fs.mkdirSync(dir, { recursive: true });
+        fs.copyFileSync(path.join(runner.bin, 'docker'), path.join(dir, 'docker'));
+        for (const tool of ['bash', 'env', 'node', 'cp', 'chmod', 'rm', 'mkdir', 'sed', 'head', 'mktemp', 'grep', 'cat', 'jq', 'find', 'sort', 'xargs', 'sha256sum', 'cut', 'timeout', 'pwd']) {
+          if (missing.includes(tool)) continue;
+          const found = execFileSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim();
+          if (found.startsWith('/')) fs.symlinkSync(found, path.join(dir, tool));
+        }
+        return dir;
+      };
+      const calls = () => runner.dockerCalls().map((c) => c.args);
+
+      const DIGEST = `sha256:${'d'.repeat(64)}`;
+      const BY_DIGEST = `ghcr.io/abhishek-k-33/visual-ci@${DIGEST}`;
+      const LOOKUP = () => [
+        ['buildx', 'imagetools', 'inspect', PUBLISHED, '--format', '{{ json .Manifest }}'],
+        ['buildx', 'imagetools', 'inspect', BY_DIGEST, '--format', '{{ json .Image }}']
+      ];
+      const ATTEST = (version = PKG_VERSION) => ['attestation', 'verify', `oci://${BY_DIGEST}`, '--repo', 'abhishek-k-33/Visual_Regression_Testing',
+        '--signer-workflow', 'abhishek-k-33/Visual_Regression_Testing/.github/workflows/release.yml', '--source-ref', `refs/tags/v${version}`];
+
+      it('used from GitHub, published from the same files and attested: looks it up without pulling, verifies it, pulls and runs that digest, builds nothing', async () => {
+        const hash = await remote();
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: hash, FAKE_DOCKER_DIGEST: DIGEST });
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(r.outputs.ref).toBe(BY_DIGEST);
+        expect(calls()).toEqual([...LOOKUP(), ['pull', '--quiet', BY_DIGEST]]);
+        expect(runner.ghCalls()).toEqual([{ args: ATTEST(), token: 'ghs_job_token' }]);
+        expect(r.stdout).toContain(`Using the published image ${PUBLISHED} (${DIGEST})`);
+      });
+
+      it('used from GitHub, the attestation does not verify (or the tag was moved to another image): a notice, then it builds, never pulls', async () => {
+        const hash = await remote();
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: hash, FAKE_DOCKER_DIGEST: DIGEST, FAKE_GH_EXIT: '1' });
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(r.outputs.ref).toBe('visual-ci-action:local');
+        expect(calls()).toEqual([...LOOKUP(), BUILD()]);
+        expect(r.stdout).toContain('its build provenance attestation could not be verified');
+      });
+
+      it('used from GitHub without gh: builds, with a notice', async () => {
+        const hash = await remote();
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: hash, PATH: toolsPathWithout(['gh']) });
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(r.outputs.ref).toBe('visual-ci-action:local');
+        expect(r.stdout).toContain("gh is not installed, so its build provenance can't be verified");
+        expect(calls().map((a) => a[0])).toEqual(['buildx', 'buildx', 'build']);
+      });
+
+      it('used from GitHub, the lookup fails (not published yet, or private): a notice, then it builds', async () => {
+        await remote();
+        const r = await prepare({}, { FAKE_DOCKER_INSPECT_ERR: `ERROR: ${PUBLISHED}: not found` });
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(r.outputs.ref).toBe('visual-ci-action:local');
+        expect(calls()).toEqual([LOOKUP()[0], BUILD()]);
+        expect(runner.ghCalls()).toEqual([]);
+        expect(r.stdout).toContain(`::notice title=visual-ci::Not using the published image ${PUBLISHED}: it could not be looked up`);
+      });
+
+      it('used from GitHub, the pull fails: a notice, then it builds', async () => {
+        const hash = await remote();
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: hash, FAKE_DOCKER_DIGEST: DIGEST, FAKE_DOCKER_PULL_EXIT: '1' });
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(r.outputs.ref).toBe('visual-ci-action:local');
+        expect(calls()).toEqual([...LOOKUP(), ['pull', '--quiet', BY_DIGEST], BUILD()]);
+        expect(r.stdout).toContain('it could not be pulled');
+      });
+
+      it('the pull has a timeout', () => {
+        expect(stepById('image').run).toContain('timeout 600 docker pull --quiet "$PUBLISHED_IMAGE@$digest"');
+      });
+
+      it('used from GitHub at an unreleased commit (@main): the published image of that version has other files, so it builds (no verify, no pull)', async () => {
+        await remote();
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: 'f'.repeat(64) });
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(r.outputs.ref).toBe('visual-ci-action:local');
+        expect(calls().map((a) => a[0])).toEqual(['buildx', 'buildx', 'build']);
+        expect(runner.ghCalls()).toEqual([]);
+        expect(r.stdout).toContain('it was built from other source files than this action');
+        // An image without the label (built by hand) is no match either.
+        fs.rmSync(runner.dockerLog);
+        expect((await prepare({}, { FAKE_DOCKER_LABEL: '' })).outputs.ref).toBe('visual-ci-action:local');
+      });
+
+      it('looks up the version in the action\'s own package.json, and verifies its tag', async () => {
+        await remote();
+        const file = path.join(runner.actionPath, 'package.json');
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/"version": "[^"]+"/, '"version": "0.9.7-rc.2"'));
+        const hash = await sourceHash(runner.actionPath);
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: hash, FAKE_DOCKER_DIGEST: DIGEST });
+        expect(calls()[0]).toEqual(['buildx', 'imagetools', 'inspect', 'ghcr.io/abhishek-k-33/visual-ci:0.9.7-rc.2', '--format', '{{ json .Manifest }}']);
+        expect(runner.ghCalls()[0].args).toEqual(ATTEST('0.9.7-rc.2'));
+        expect(r.outputs.ref).toBe(BY_DIGEST);
+      });
+
+      it('image: build always builds, also when used from GitHub with a good published image', async () => {
+        const hash = await remote();
+        const r = await prepare({ image: 'build' }, { FAKE_DOCKER_LABEL: hash, FAKE_DOCKER_DIGEST: DIGEST });
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(r.outputs.ref).toBe('visual-ci-action:local');
+        expect(calls()).toEqual([BUILD()]);
+        expect(runner.ghCalls()).toEqual([]);
+      });
+
+      it('used from GitHub without a release version or the hash script: builds without trying to pull', async () => {
+        await remote();
+        const file = path.join(runner.actionPath, 'package.json');
+        const original = fs.readFileSync(file, 'utf8');
+        fs.writeFileSync(file, original.replace(/"version": "[^"]+"/, '"version": "latest"'));
+        let r = await prepare();
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(calls()).toEqual([BUILD()]);
+        expect(r.stdout).toContain("the action's package.json has no release version");
+
+        fs.writeFileSync(file, original);
+        fs.rmSync(path.join(runner.actionPath, 'scripts/image-source-hash.sh'));
+        fs.rmSync(runner.dockerLog);
+        r = await prepare();
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(calls()).toEqual([BUILD()]);
+        expect(r.stdout).toContain('its source hash could not be computed');
+      });
+
+      it('used from the workspace (uses: ./, the code under test): always builds, never pulls, even when an image is published', async () => {
+        const hash = await sourceHash(runner.actionPath);
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: hash });
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(r.outputs.ref).toBe('visual-ci-action:local');
+        expect(calls()).toEqual([BUILD()]);
+        expect(r.stdout).not.toContain('::notice');
+      });
+
+      it('the workspace itself as the action folder (uses: ./ at the root) is local too', async () => {
+        runner.actionPath = runner.workspace;
+        copyActionFolder(runner.workspace);
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: await sourceHash(runner.workspace) });
+        expect(calls()).toEqual([['build', '-t', 'visual-ci-action:local', runner.workspace]]);
+        expect(r.outputs.ref).toBe('visual-ci-action:local');
+      });
+
+      it('an action folder in the workspace reached through a symlink is local too', async () => {
+        const link = path.join(runner.root, 'workspace-link');
+        fs.symlinkSync(runner.workspace, link);
+        runner.actionPath = path.join(link, '_action');
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: await sourceHash(runner.actionPath) });
+        expect(calls()).toEqual([BUILD()]);
+        expect(r.outputs.ref).toBe('visual-ci-action:local');
+      });
+
+      it('a folder whose name only starts like the workspace is not inside it', async () => {
+        const sibling = `${runner.workspace}-other`;
+        copyActionFolder(sibling);
+        runner.actionPath = sibling;
+        const r = await prepare({}, { FAKE_DOCKER_LABEL: await sourceHash(sibling), FAKE_DOCKER_DIGEST: DIGEST });
+        expect(calls()[0]).toEqual(LOOKUP()[0]);
+        expect(r.outputs.ref).toBe(BY_DIGEST);
+      });
+
+      it.each([['used from GitHub', true], ['used from the workspace', false]])('the image input wins (%s): pulls only that image', async (_, isRemote) => {
+        if (isRemote) await remote();
+        const r = await prepare({ image: 'ghcr.io/owner/visual-ci:1.2.3' }, { FAKE_DOCKER_LABEL: 'x' });
+        expect(r.code, r.stdout + r.stderr).toBe(0);
+        expect(r.outputs.ref).toBe('ghcr.io/owner/visual-ci:1.2.3');
+        expect(calls()).toEqual([['pull', 'ghcr.io/owner/visual-ci:1.2.3']]);
+      });
+
+      it('the image input still fails the step when it cannot be pulled (no silent fallback)', async () => {
+        await remote();
+        const r = await prepare({ image: 'ghcr.io/owner/visual-ci:1.2.3' }, { FAKE_DOCKER_PULL_EXIT: '1' });
+        expect(r.code).toBe(1);
+        expect(calls()).toEqual([['pull', 'ghcr.io/owner/visual-ci:1.2.3']]);
+      });
     });
   });
 
@@ -1552,6 +1810,30 @@ describe('the whole action, step by step by its if: conditions (canned results)'
     expect(runner.dockerCalls()).toEqual([]);
   });
 
+  it('used from GitHub with a published image of the same files: no build, and visual-ci runs in that image', async () => {
+    runner.cleanup();
+    runner = createRunner({ remote: true });
+    const hash = (await exec('bash', [path.join(runner.actionPath, 'scripts/image-source-hash.sh'), runner.actionPath])).stdout.trim();
+    withRunFolder();
+    const r = await go({}, { env: { FAKE_DOCKER_REPORT: cannedReport(), FAKE_DOCKER_LABEL: hash } });
+    expect(r.failed).toBe(false);
+    const digest = `sha256:${'d'.repeat(64)}`;
+    expect(runner.dockerCalls().map((c) => c.args[0])).toEqual(['buildx', 'buildx', 'pull', 'run']);
+    expect(runner.dockerCalls().at(-1).image).toBe(`ghcr.io/abhishek-k-33/visual-ci@${digest}`); // the verified digest, not the tag
+    expect(runner.ghCalls().map((c) => c.args.slice(0, 2))).toEqual([['attestation', 'verify']]);
+    expect(r.outputs).toMatchObject({ status: 'passed', 'exit-code': '0' });
+  });
+
+  it('used from GitHub when the published image cannot be looked up: builds, and the run still passes', async () => {
+    runner.cleanup();
+    runner = createRunner({ remote: true });
+    withRunFolder();
+    const r = await go({}, { env: { FAKE_DOCKER_REPORT: cannedReport(), FAKE_DOCKER_INSPECT_ERR: 'ERROR: not found' } });
+    expect(r.failed).toBe(false);
+    expect(runner.dockerCalls().map((c) => c.args[0])).toEqual(['buildx', 'build', 'run']);
+    expect(runner.dockerCalls().at(-1).image).toBe('visual-ci-action:local');
+  });
+
   it('when the image build fails, visual-ci never runs; the result step still reports error / 2', async () => {
     const r = await go({}, { env: { FAKE_DOCKER_EXIT: '1' } });
     expect(r.ran).toEqual(['runner', 'validate', 'image', 'parse', ...ALWAYS]);
@@ -1604,7 +1886,7 @@ describe('the pull request comment, step by step (canned results)', { timeout: 6
     expect(body).toContain('### ❌ Visual CI found visual changes');
     expect(body).toContain('| 🔴 Changed | ``/pri`ci\\|ng`` | `mobile` | 4.44% |');
     expect(body).toContain('[Artifact `visual-regression-diffs`](https://github.com/o/r/actions/runs/4242/artifacts/9001)');
-    expect(body).toContain("gh run download 4242 -R o/r -n 'visual-regression-diffs' -D vrt-4242 && npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci import vrt-4242");
+    expect(body).toContain(`gh run download 4242 -R o/r -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-ci@${PKG_VERSION} import vrt-4242`);
     expect(body).toContain('commit `feedfac`'); // the PR head, not GITHUB_SHA (0123456...)
     expect(body).not.toContain('0123456');
     expect(r.outputs).toMatchObject({ 'comment-url': 'https://github.com/o/r/pull/17#issuecomment-777', 'comment-action': 'created', status: 'failed', 'exit-code': '1' });
@@ -1624,6 +1906,18 @@ describe('the pull request comment, step by step (canned results)', { timeout: 6
     expect(r.results.parse.outputs).toMatchObject({ status: 'failed', 'exit-code': '1', changed: '1' });
     expect(r.results.comment.calls.create).toHaveLength(1);
     expect(r.outputs).toMatchObject({ 'comment-action': 'created', status: 'failed' });
+  });
+
+  it('the import snippet pins the version of the action that ran (read from package.json in the read-only scripts copy)', async () => {
+    const file = path.join(runner.actionPath, 'package.json');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/"version": "[^"]+"/, '"version": "0.9.42"'));
+    withRunFolder();
+    const r = await go({}, { env: DIFF_ENV() });
+    const body = r.results.comment.calls.create[0].body;
+    expect(body).toContain('&& npx -y visual-ci@0.9.42 import vrt-4242');
+    expect(body).not.toMatch(/npx (-y )?(-p \S+ )?visual-ci(?!@\d)/); // never unpinned
+    // The comment step loads prComment.js from the copy, which carries that package.json.
+    expect(fs.readFileSync(path.join(runner.temp, 'visual-ci-scripts', 'package.json'), 'utf8')).toContain('"version": "0.9.42"');
   });
 
   it('passes the github-token input to github-script', async () => {
@@ -1861,7 +2155,7 @@ describe.skipIf(!HOST_BROWSERS)('the whole action against a real page (fake dock
     const body = r.results.comment.calls.create[0].body;
     expect(body).toContain('1 snapshot: 1 changed, 0 passed.');
     expect(body).toMatch(/^\| 🔴 Changed \| `\/` \| `desktop` \| \d+\.\d\d% \|$/m);
-    expect(body).toContain("-n 'visual-regression-diffs' -D vrt-4242 && npx -y -p github:abhishek-k-33/Visual_Regression_Testing visual-ci import vrt-4242");
+    expect(body).toContain(`-n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-ci@${PKG_VERSION} import vrt-4242`);
     expect(r.results['Set the result'].code).toBe(1);
   });
 
