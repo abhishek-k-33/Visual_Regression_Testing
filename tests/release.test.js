@@ -92,6 +92,7 @@ const FAKE_GH = String.raw`#!/usr/bin/env bash
 # prints $FAKE_GH_TAG_COMMIT; writes (--method) succeed.
 echo "gh $*" >> "$FAKE_LOG"
 if [ "$1 $2" = "release view" ]; then exit "$FAKE_GH_RELEASE_EXISTS"; fi
+if [ "$1 $2" = "attestation verify" ]; then exit "$FAKE_GH_ATTEST_EXIT"; fi
 if [ "$1" = api ]; then
   case "$*" in
     *--method*) exit 0 ;;
@@ -211,7 +212,7 @@ describe('release.yml: triggers, jobs and permissions', () => {
     expect(release.permissions).toEqual({ contents: 'read' });
     expect(verify.permissions).toEqual({ contents: 'read' });
     expect(npm.permissions).toEqual({ contents: 'read', 'id-token': 'write' });
-    expect(image.permissions).toEqual({ contents: 'read', packages: 'write' });
+    expect(image.permissions).toEqual({ contents: 'read', packages: 'write', 'id-token': 'write', attestations: 'write' });
     expect(releaseJob.permissions).toEqual({ contents: 'write' });
   });
 
@@ -224,13 +225,14 @@ describe('release.yml: triggers, jobs and permissions', () => {
       expect(st.with || {}, st.name).not.toHaveProperty('token');
     }
     // The only token is the job's own GITHUB_TOKEN, for GHCR and the GitHub release.
-    expect(allExpressions(release).filter((e) => /token/.test(e))).toEqual(['github.token', 'github.token', 'github.token', 'github.token']);
+    expect(allExpressions(release).filter((e) => /token/.test(e))).toEqual(Array(6).fill('github.token'));
   });
 
   it('pins every action to an existing major version, on Node 24 versions', () => {
     const uses = Object.values(release.jobs).flatMap((j) => j.steps.filter((s) => s.uses).map((s) => s.uses));
     for (const ref of uses) expect(ref).toMatch(PINNED);
     expect([...new Set(uses)].sort()).toEqual([
+      'actions/attest-build-provenance@v4',
       'actions/checkout@v6',
       'actions/setup-node@v6',
       'docker/build-push-action@v7',
@@ -359,7 +361,7 @@ describe('release.yml: the image job', () => {
 });
 
 describe('release.yml: a dry run publishes and pushes nothing', () => {
-  const PUBLISHING = [[image, 'Log in to GHCR'], [image, 'Point the Moving Tags at the Published Image'], [image, 'Check the Published Image']];
+  const PUBLISHING = [[image, 'Log in to GHCR'], [image, 'Point the Moving Tags at the Published Image'], [image, 'Is the Published Image Attested'], [image, 'Attest the Image'], [image, 'Check the Published Image']];
 
   it.each([
     ['a manual run with the default (dry-run: true)', 'true'],
@@ -369,7 +371,7 @@ describe('release.yml: a dry run publishes and pushes nothing', () => {
     const ctx = contextFor({
       event: 'workflow_dispatch',
       verifyOutputs: { ...verified(pkg.version), 'dry-run': dryRun },
-      steps: { existing: { outputs: { exists: 'true' } }, meta: { outputs: { 'extra-tags': 'ghcr.io/abhishek-k-33/visual-ci:0' } } }
+      steps: { build: { outputs: { digest: 'sha256:x' } }, existing: { outputs: { exists: 'true' } }, attested: { outputs: { attested: 'false' } }, meta: { outputs: { 'extra-tags': 'ghcr.io/abhishek-k-33/visual-ci:0' } } }
     });
     for (const [job, name] of PUBLISHING) expect(shouldRunStep(step(job, name).if, ctx), name).toBe(false);
     expect(interpolate(step(image, 'Build and Push').with.push, ctx)).toBe('false');
@@ -378,7 +380,7 @@ describe('release.yml: a dry run publishes and pushes nothing', () => {
   it('a real release (dry-run: false) logs in and pushes', () => {
     const ctx = contextFor({
       verifyOutputs: verified(pkg.version),
-      steps: { existing: { outputs: { exists: 'true' } }, meta: { outputs: { 'extra-tags': 'ghcr.io/abhishek-k-33/visual-ci:0' } } }
+      steps: { existing: { outputs: { exists: 'true' } }, attested: { outputs: { attested: 'false' } }, meta: { outputs: { 'extra-tags': 'ghcr.io/abhishek-k-33/visual-ci:0' } } }
     });
     for (const [job, name] of PUBLISHING) expect(shouldRunStep(step(job, name).if, ctx), name).toBe(true);
     expect(interpolate(step(image, 'Build and Push').with.push, ctx)).toBe('true');
@@ -803,11 +805,38 @@ describe('a version that is already published (image job)', { timeout: 30000 }, 
     expect(shouldRunStep(retag.if, none)).toBe(false);
   });
 
+  it('attests what it pushed (or a re-run\'s published image that has no attestation yet), pushed to the registry too', () => {
+    const attest = step(image, 'Attest the Image');
+    expect(attest.uses).toBe('actions/attest-build-provenance@v4');
+    expect(attest.with).toEqual({
+      'subject-name': '${{ steps.meta.outputs.image }}',
+      'subject-digest': '${{ steps.build.outputs.digest || steps.existing.outputs.digest }}',
+      'push-to-registry': true,
+      'create-storage-record': false
+    });
+    const c = (steps) => contextFor({ verifyOutputs: verified('0.9.1'), steps });
+    expect(shouldRunStep(attest.if, c({ build: { outputs: { digest: DIGEST } } }))).toBe(true);
+    expect(shouldRunStep(attest.if, c({ build: { outputs: {} }, attested: { outputs: { attested: 'true' } } }))).toBe(false);
+    expect(shouldRunStep(attest.if, c({ build: { outputs: {} }, attested: { outputs: { attested: 'false' } } }))).toBe(true);
+  });
+
+  it.each([['0', 'true'], ['1', 'false']])('a re-run checks whether the published digest is attested by this workflow on this tag (gh exits %s: attested=%s)', async (exit, attested) => {
+    sb = createSandbox();
+    const st = step(image, 'Is the Published Image Attested');
+    const r = await runStep(sb, st, ctx('false', { existing: { outputs: { exists: 'true', digest: DIGEST } } }), { FAKE_GH_ATTEST_EXIT: exit });
+    expect(r.code, r.out).toBe(0);
+    expect(r.outputs).toEqual({ attested });
+    expect(sb.calls()).toEqual([
+      `gh attestation verify oci://ghcr.io/abhishek-k-33/visual-ci@${DIGEST} --repo ${UPSTREAM} --signer-workflow ${UPSTREAM}/.github/workflows/release.yml --source-ref refs/tags/v0.9.1`
+    ]);
+  });
+
   it('the published-image check pulls and runs the digest that was built or found, with a timeout', () => {
     const check = step(image, 'Check the Published Image');
     expect(check.env.DIGEST).toBe('${{ steps.build.outputs.digest || steps.existing.outputs.digest }}');
     expect(check.run).toContain('ref="$IMAGE@$DIGEST"');
     expect(check.run).toContain('timeout 600 docker pull --quiet "$ref"');
+    expect(check.run).toContain('gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY"');
   });
 });
 

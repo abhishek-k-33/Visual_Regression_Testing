@@ -281,9 +281,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: ${{ needs.verify.outputs.dry-run == 'false' && 'release' || '' }}
+    # id-token and attestations: write sign and store the image's build provenance.
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
 
     steps:
       - name: Checkout Repository
@@ -415,23 +418,57 @@ jobs:
           done <<< "$EXTRA_TAGS"
           docker buildx imagetools create "${args[@]}" "$IMAGE@$DIGEST"
 
-      # What the action will run: the version, the source-hash label it compares, and a CLI that starts.
+      # A re-run whose first run pushed the image but stopped before attesting it.
+      - name: Is the Published Image Attested
+        id: attested
+        if: needs.verify.outputs.dry-run == 'false' && steps.existing.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ steps.meta.outputs.image }}
+          DIGEST: ${{ steps.existing.outputs.digest }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          if gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/$TAG" > /dev/null; then
+            echo "attested=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "attested=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Build provenance signed for this workflow run on this tag, stored with GitHub and
+      # pushed next to the image. The action verifies it before it runs the image.
+      # (Storage records are for organization repositories only.)
+      - name: Attest the Image
+        if: needs.verify.outputs.dry-run == 'false' && (steps.build.outputs.digest != '' || steps.attested.outputs.attested == 'false')
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ steps.meta.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest || steps.existing.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      # What the action will do: verify the attestation, pull the digest, compare the
+      # source-hash label, and run the CLI.
       - name: Check the Published Image
         if: needs.verify.outputs.dry-run == 'false'
         env:
+          GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ steps.meta.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest || steps.existing.outputs.digest }}
+          TAG: ${{ needs.verify.outputs.tag }}
           VERSION: ${{ needs.verify.outputs.version }}
           SOURCE_HASH: ${{ steps.meta.outputs.source-hash }}
           SOURCE_LABEL: io.github.abhishek-k-33.visual-ci.source-sha256
         run: |
           ref="$IMAGE@$DIGEST"
+          gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" --source-ref "refs/tags/$TAG" > /dev/null
           timeout 600 docker pull --quiet "$ref"
           label="$(docker image inspect --format "{{ index .Config.Labels \"$SOURCE_LABEL\" }}" "$ref")"
           [ "$label" = "$SOURCE_HASH" ] || { echo "::error title=release::$ref has source hash '$label', expected $SOURCE_HASH."; exit 1; }
           got="$(docker run --rm "$ref" node /app/src/cli/index.js --version)"
           [ "$got" = "$VERSION" ] || { echo "::error title=release::$ref reports version '$got', expected $VERSION."; exit 1; }
-          echo "$ref ($VERSION): version $got, source hash $label."
+          echo "$ref ($VERSION): attested, version $got, source hash $label."
 
   release:
     name: GitHub Release and Major Tag
