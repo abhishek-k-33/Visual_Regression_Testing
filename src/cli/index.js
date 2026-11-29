@@ -18,6 +18,7 @@ import { toDisplayPath } from './display.js';
 import { cliCommand, shellQuote } from './invocation.js';
 import { resolveServeOptions, isLoopbackHost, exposedWarning } from './serve.js';
 import { installBrowsers } from './installBrowsers.js';
+import { runInit } from './init.js';
 import { loadDatabase, DatabaseDriverError } from './database.js';
 
 // The database modules load better-sqlite3 (a native module) and the import code loads
@@ -567,6 +568,22 @@ program
       console.error(`\n[ERROR] The Playwright installer failed (${signal ? `signal ${signal}` : `exit code ${code}`}).\n`);
     }
     process.exit(exitCode);
+  });
+
+program
+  .command('init')
+  .description('Set up visual-ci in this project: writes visual.config.json and a GitHub Actions workflow (asks on a terminal; --yes takes the defaults)')
+  .option('-u, --base-url <url>', 'URL of your app, http(s) (default: http://localhost:3000)')
+  .option('--routes <list>', 'Comma-separated routes, each starting with / (default: /)')
+  .option('--viewports <list>', 'Comma-separated name:WIDTHxHEIGHT viewports (default: desktop:1440x900,mobile:375x812)')
+  .option('--workflow', 'Also write .github/workflows/visual.yml (the default)')
+  .option('--no-workflow', 'Write only the config')
+  .option('--start-command <cmd>', 'How the workflow starts your app, in the background (default: npm start)')
+  .option('-y, --yes', 'Ask nothing: use the defaults for every value not given (needed when stdin is not a terminal)')
+  .option('-c, --config <path>', 'Where to write the config, relative to the working directory (default: visual.config.json)')
+  .action(async (options) => {
+    // exitCode, not exit(): the printed next steps reach a pipe in full (pipes are async on macOS).
+    process.exitCode = await runInit(options);
   });
 
 // Fallback / default action
