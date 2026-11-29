@@ -1,13 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { PassThrough, Writable } from 'node:stream';
 import { parse as parseYaml } from 'yaml';
 import { loadConfig, validateConfig } from '../src/cli/config.js';
 import {
-  runInit, actionRef, writeAllNew, renderWorkflow, parseBaseUrl, parseRoutes, parseViewports,
+  runInit, actionRef, writeAllNew, renderWorkflow, parseBaseUrl, parseRoutes, parseViewports, parseStartCommand,
+  detectInstall, detectDefaultBranch, isInteractiveTerminal,
   DEFAULTS, WORKFLOW_PATH, GITIGNORE_LINES, BASELINES_DOC_URL
 } from '../src/cli/init.js';
 
@@ -25,6 +26,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vrt-init-'));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -89,10 +91,12 @@ async function interactive(lines, { options = {}, end = false, terminal = false,
 // Each test starts the CLI as a process: slow on a busy machine (the full suite runs in parallel).
 describe('visual-ci init (non-interactive, the real CLI)', { timeout: 30000 }, () => {
   it('writes a config that loads and validates, and a workflow with the expected permissions, steps and pinned action', async () => {
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), '{}');
     const result = await cli(['init', '--yes', '--base-url', 'http://localhost:8080/', '--routes', '/, /about,/pricing', '--viewports', 'desktop:1280x800,phone:390x844', '--start-command', 'npm run serve']);
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
-    expect(listFiles(dir)).toEqual(['.github/workflows/visual.yml', 'visual.config.json']);
+    expect(listFiles(dir)).toEqual(['.github/workflows/visual.yml', 'package-lock.json', 'package.json', 'visual.config.json']);
 
     const config = loadConfig(path.join(dir, 'visual.config.json'));
     expect(config).toEqual(validateConfig(JSON.parse(fs.readFileSync(path.join(dir, 'visual.config.json'), 'utf8'))));
@@ -221,7 +225,7 @@ describe('visual-ci init (non-interactive, the real CLI)', { timeout: 30000 }, (
   it('a stdin that is not a terminal, without --yes: exit 2 listing the flags, nothing written', async () => {
     const result = await cli(['init', '--base-url', 'http://localhost:3000'], { input: '\n\n\n\n\n' });
     expect(result.code).toBe(2);
-    expect(result.stderr).toContain('stdin is not a terminal');
+    expect(result.stderr).toContain('init asks its questions only on a terminal');
     for (const flag of ['--yes', '--base-url', '--routes', '--viewports', '--workflow', '--no-workflow', '--start-command', '--config']) {
       expect(result.stderr).toContain(flag);
     }
@@ -308,7 +312,7 @@ describe('visual-ci init (non-interactive, the real CLI)', { timeout: 30000 }, (
     const wf = readWorkflow();
     expect(startStep(wf).env).toEqual({ START_COMMAND: command });
     expect(startStep(wf).run).toBe('bash -c "$START_COMMAND" > "$RUNNER_TEMP/app.log" 2>&1 &');
-    expect(steps(wf)).toHaveLength(6);
+    expect(steps(wf)).toHaveLength(5); // no package.json here, so no install step
     expect(Object.keys(wf).sort()).toEqual(['concurrency', 'jobs', 'name', 'on', 'permissions']);
     expect(actionStep(wf).with['base-url']).toBe(DEFAULTS.baseUrl);
   });
@@ -340,6 +344,8 @@ describe('visual-ci init (non-interactive, the real CLI)', { timeout: 30000 }, (
 
 describe('visual-ci init (interactive, fake terminal)', () => {
   it('accepting every default (Enter) writes the defaults, with the prompts shown', async () => {
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), '{}');
     const result = await interactive(['', '', '', '', '']);
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
@@ -348,11 +354,11 @@ describe('visual-ci init (interactive, fake terminal)', () => {
       'Routes to capture, comma-separated, each starting with / [/]: ',
       'Viewports as name:WIDTHxHEIGHT, comma-separated [desktop:1440x900,mobile:375x812]: ',
       'Create the GitHub Actions workflow .github/workflows/visual.yml? [Y/n]: ',
-      'Command that starts your app in CI, run in the background (it must serve http://localhost:3000) [npm start]: '
+      'Command that starts your app in CI, run in the background, e.g. npm run build && npm start (it must serve http://localhost:3000) [npm start]: '
     ]) {
       expect(result.stdout).toContain(prompt);
     }
-    expect(listFiles(dir)).toEqual(['.github/workflows/visual.yml', 'visual.config.json']);
+    expect(listFiles(dir)).toEqual(['.github/workflows/visual.yml', 'package-lock.json', 'package.json', 'visual.config.json']);
     expect(loadConfig(path.join(dir, 'visual.config.json'))).toMatchObject({ baseUrl: DEFAULTS.baseUrl, routes: ['/'] });
     expect(startStep(readWorkflow()).env.START_COMMAND).toBe('npm start');
     expect(result.stdout).toContain('npx visual-ci install-browsers');
@@ -420,13 +426,48 @@ describe('visual-ci init (interactive, fake terminal)', () => {
     expect(result.stderr).toContain('visual.config.json already exists');
   });
 
-  it('an existing workflow (found after the answers) still writes nothing', async () => {
+  it('an existing workflow is reported before the questions, and answering y still writes nothing', async () => {
     fs.mkdirSync(path.join(dir, '.github/workflows'), { recursive: true });
     fs.writeFileSync(path.join(dir, WORKFLOW_PATH), 'x');
     const result = await interactive(['', '', '', 'y', '']);
+    expect(result.stdout.indexOf(`${WORKFLOW_PATH} already exists`)).toBeGreaterThan(-1);
+    expect(result.stdout.indexOf(`${WORKFLOW_PATH} already exists`)).toBeLessThan(result.stdout.indexOf('Base URL of your app'));
     expect(result.code).toBe(2);
     expect(result.stderr).toContain(`${WORKFLOW_PATH} already exists`);
     expect(listFiles(dir)).toEqual([WORKFLOW_PATH]);
+    expect(fs.readFileSync(path.join(dir, WORKFLOW_PATH), 'utf8')).toBe('x');
+  });
+
+  it('with an existing workflow the workflow question defaults to no: Enter writes only the config', async () => {
+    fs.mkdirSync(path.join(dir, '.github/workflows'), { recursive: true });
+    fs.writeFileSync(path.join(dir, WORKFLOW_PATH), 'x');
+    const result = await interactive(['', '', '', '']);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain(`Create the GitHub Actions workflow ${WORKFLOW_PATH}? [y/N]: `);
+    expect(result.stdout).not.toContain('Command that starts your app');
+    expect(listFiles(dir)).toEqual([WORKFLOW_PATH, 'visual.config.json']);
+    expect(fs.readFileSync(path.join(dir, WORKFLOW_PATH), 'utf8')).toBe('x');
+  });
+
+  it('--start-command and then n to the workflow: exit 2 (as with --no-workflow), nothing written', async () => {
+    const result = await interactive(['', '', '', 'n'], { options: { startCommand: 'npm start' } });
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('--start-command is only used by the workflow');
+    expect(listFiles(dir)).toEqual([]);
+  });
+
+  it('a ${{ in the --config path fails before any question while the workflow may be written', async () => {
+    const result = await interactive(['', '', '', '', ''], { options: { config: 'a${{ x }}.json' } });
+    expect(result.code).toBe(2);
+    expect(result.stdout).not.toContain('Base URL of your app');
+    expect(result.stderr).toContain('The config path must not contain "${{"');
+    expect(listFiles(dir)).toEqual([]);
+  });
+
+  it('the start-command question gives an example with a build step', async () => {
+    const result = await interactive(['', '', '', '', '']);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('e.g. npm run build && npm start');
   });
 });
 
@@ -478,34 +519,51 @@ describe('the action ref follows the package version', () => {
 });
 
 describe('init helpers', () => {
+  const twoFiles = () => [
+    { abs: path.join(dir, 'visual.config.json'), rel: 'visual.config.json', root: dir, content: '{"a": 1}\n' },
+    { abs: path.join(dir, '.github/workflows/visual.yml'), rel: WORKFLOW_PATH, root: dir, content: 'name: x\n' }
+  ];
+  const enospc = () => Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
+
   it('writeAllNew is all or nothing: a failed second write removes the first file and the folders it created', () => {
-    const files = [
-      { abs: path.join(dir, 'visual.config.json'), rel: 'visual.config.json', content: '{}' },
-      { abs: path.join(dir, '.github/workflows/visual.yml'), rel: WORKFLOW_PATH, content: 'x' }
-    ];
+    const realWrite = fs.writeSync;
     let calls = 0;
-    const writeFile = (...args) => {
+    vi.spyOn(fs, 'writeSync').mockImplementation((...args) => {
       calls++;
-      if (calls === 2) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
-      return fs.writeFileSync(...args);
-    };
-    expect(() => writeAllNew(files, { writeFile })).toThrow(/Could not write \.github\/workflows\/visual\.yml: disk full\. Nothing was written\./);
+      if (calls === 2) throw enospc();
+      return realWrite(...args);
+    });
+    expect(() => writeAllNew(twoFiles())).toThrow(/Could not write \.github\/workflows\/visual\.yml: ENOSPC.*Nothing was written\./);
     expect(fs.readdirSync(dir)).toEqual([]);
   });
 
-  it('writeAllNew turns a file created meanwhile (EEXIST from flag wx) into "already exists", and rolls back', () => {
-    const files = [
-      { abs: path.join(dir, 'a.json'), rel: 'a.json', content: '{}' },
-      { abs: path.join(dir, 'b.yml'), rel: 'b.yml', content: 'x' }
-    ];
-    const writeFile = (file, content, opts) => {
-      expect(opts.flag).toBe('wx');
-      if (file.endsWith('b.yml')) fs.writeFileSync(file, 'theirs');
-      return fs.writeFileSync(file, content, opts);
-    };
-    expect(() => writeAllNew(files, { writeFile })).toThrow(/b\.yml already exists/);
-    expect(fs.readdirSync(dir)).toEqual(['b.yml']);
-    expect(fs.readFileSync(path.join(dir, 'b.yml'), 'utf8')).toBe('theirs');
+  it.each([1, 2])('writeAllNew removes a half-written file when write %i fails after a few bytes (ENOSPC)', (failing) => {
+    const realWrite = fs.writeSync;
+    let calls = 0;
+    vi.spyOn(fs, 'writeSync').mockImplementation((fd, buffer, offset, length, ...rest) => {
+      calls++;
+      if (calls === failing) {
+        realWrite(fd, buffer, offset, Math.min(3, length)); // part of the file reaches the disk
+        throw enospc();
+      }
+      return realWrite(fd, buffer, offset, length, ...rest);
+    });
+    expect(() => writeAllNew(twoFiles())).toThrow(/Nothing was written\./);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it('writeAllNew opens with wx and never removes a file it did not create (EEXIST from a file created meanwhile)', () => {
+    const realOpen = fs.openSync;
+    const flags = [];
+    vi.spyOn(fs, 'openSync').mockImplementation((file, flag, ...rest) => {
+      flags.push(flag);
+      if (String(file).endsWith('visual.yml')) fs.writeFileSync(file, 'theirs');
+      return realOpen(file, flag, ...rest);
+    });
+    expect(() => writeAllNew(twoFiles())).toThrow(/\.github\/workflows\/visual\.yml already exists/);
+    expect(flags).toEqual(['wx', 'wx']);
+    expect(listFiles(dir)).toEqual([WORKFLOW_PATH]);
+    expect(fs.readFileSync(path.join(dir, WORKFLOW_PATH), 'utf8')).toBe('theirs');
   });
 
   it('renderWorkflow output parses for any accepted value', () => {
@@ -521,5 +579,126 @@ describe('init helpers', () => {
     expect(parseBaseUrl('  https://example.com/app// ')).toBe('https://example.com/app');
     expect(parseRoutes(' / , /a ,')).toEqual(['/', '/a']);
     expect(parseViewports('d : 10 X 20')).toEqual([{ name: 'd', width: 10, height: 20 }]);
+  });
+
+  it('refuses lone surrogates and noncharacters like control characters', () => {
+    expect(() => parseStartCommand('npm start \uD800')).toThrow(/control characters/);
+    expect(() => parseStartCommand('npm start \uDC00')).toThrow(/control characters/);
+    expect(() => parseRoutes('/a\uFFFE')).toThrow(/control characters/);
+    expect(() => parseBaseUrl('http://localhost/\uFFFF')).toThrow(/control characters/);
+    expect(() => parseStartCommand('npm start \uFDD0')).toThrow(/control characters/);
+    expect(parseStartCommand('echo caf\u00e9 \u{1F600}')).toBe('echo caf\u00e9 \u{1F600}');
+  });
+
+  it('isInteractiveTerminal: only when stdin and stdout are both terminals', () => {
+    expect(isInteractiveTerminal({ isTTY: true }, { isTTY: true })).toBe(true);
+    expect(isInteractiveTerminal({ isTTY: true }, { isTTY: false })).toBe(false);
+    expect(isInteractiveTerminal({ isTTY: true }, {})).toBe(false);
+    expect(isInteractiveTerminal({}, { isTTY: true })).toBe(false);
+    expect(isInteractiveTerminal(undefined, undefined)).toBe(false);
+  });
+
+  it('detectInstall: the install command that matches the lockfile', () => {
+    expect(detectInstall(dir)).toMatchObject({ commands: [], warning: expect.stringContaining('No package.json') });
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    expect(detectInstall(dir)).toMatchObject({ commands: ['npm install'], warning: expect.stringContaining('No lockfile') });
+    fs.writeFileSync(path.join(dir, 'yarn.lock'), '');
+    expect(detectInstall(dir)).toMatchObject({ commands: ['corepack enable', 'yarn install --frozen-lockfile'], lockfile: 'yarn.lock', warning: null });
+    fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), '');
+    expect(detectInstall(dir)).toMatchObject({ commands: ['corepack enable', 'pnpm install --frozen-lockfile'], lockfile: 'pnpm-lock.yaml', warning: null });
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), '{}');
+    expect(detectInstall(dir)).toMatchObject({ commands: ['npm ci'], lockfile: 'package-lock.json', warning: null });
+  });
+
+  it("detectDefaultBranch: origin's HEAD without origin/, else main (no git, no remote HEAD, an odd name)", () => {
+    expect(detectDefaultBranch(dir)).toBe('main');
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    expect(detectDefaultBranch(dir)).toBe('main');
+    execFileSync('git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk'], { cwd: dir });
+    expect(detectDefaultBranch(dir)).toBe('trunk');
+    expect(detectDefaultBranch(dir, { run: () => 'origin/release/2.x\n' })).toBe('release/2.x');
+    expect(detectDefaultBranch(dir, { run: () => 'origin/a b\n' })).toBe('main');
+    expect(detectDefaultBranch(dir, { run: () => 'origin/${{x}}\n' })).toBe('main');
+    expect(detectDefaultBranch(dir, { run: () => { throw new Error('no git'); } })).toBe('main');
+  });
+});
+
+describe('visual-ci init: folders, lockfiles and the default branch (the real CLI)', { timeout: 30000 }, () => {
+  it.each([
+    ['.github is a file', () => fs.writeFileSync(path.join(dir, '.github'), 'file'), [], '.github is a file, not a folder'],
+    ['.github/workflows is a file', () => { fs.mkdirSync(path.join(dir, '.github')); fs.writeFileSync(path.join(dir, '.github/workflows'), 'file'); }, [], '.github/workflows is a file, not a folder'],
+    ['the --config folder is a file', () => fs.writeFileSync(path.join(dir, 'conf'), 'file'), ['--config', 'conf/visual.json', '--no-workflow'], 'conf is a file, not a folder'],
+    ['.github is a dangling symlink', () => fs.symlinkSync(path.join(dir, 'missing'), path.join(dir, '.github')), [], '.github is a symbolic link to nothing']
+  ])('%s: exit 2 with a clear message, nothing written', async (_name, setup, args, message) => {
+    setup();
+    const before = listFiles(dir);
+    const result = await cli(['init', '--yes', ...args]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain(message);
+    expect(result.stderr).not.toMatch(/ENOTDIR|EEXIST|ENOENT/);
+    expect(listFiles(dir)).toEqual(before);
+    expect(fs.existsSync(path.join(dir, 'visual.config.json'))).toBe(false);
+  });
+
+  it.each([
+    ['package-lock.json', ['npm ci']],
+    ['yarn.lock', ['corepack enable', 'yarn install --frozen-lockfile']],
+    ['pnpm-lock.yaml', ['corepack enable', 'pnpm install --frozen-lockfile']]
+  ])('%s: the workflow installs with %j, no warning', async (lockfile, commands) => {
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    fs.writeFileSync(path.join(dir, lockfile), '');
+    const result = await cli(['init', '--yes']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
+    const wf = readWorkflow();
+    const s = steps(wf);
+    const runs = s.slice(2, s.indexOf(startStep(wf))).map((step) => step.run);
+    expect(runs).toEqual(commands);
+    expect(result.stdout).toContain(lockfile);
+  });
+
+  it('package.json without a lockfile: npm install, with a warning', async () => {
+    fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+    const result = await cli(['init', '--yes']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain('[WARN] init: No lockfile');
+    const s = steps(readWorkflow());
+    expect(s[2]).toEqual({ run: 'npm install' });
+  });
+
+  it('no package.json and no lockfile: no install step, with a warning (and none with --no-workflow)', async () => {
+    const result = await cli(['init', '--yes']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain('[WARN] init: No package.json');
+    const wf = readWorkflow();
+    const s = steps(wf);
+    expect(s[2]).toBe(startStep(wf));
+    expect(s.some((step) => /install|npm ci/.test(step.run ?? ''))).toBe(false);
+    fs.rmSync(path.join(dir, 'visual.config.json'));
+    fs.rmSync(path.join(dir, '.github'), { recursive: true });
+    const configOnly = await cli(['init', '--yes', '--no-workflow']);
+    expect(configOnly.stderr).toBe('');
+  });
+
+  it("push runs on the repository's default branch (origin's HEAD), else main", async () => {
+    expect((await cli(['init', '--yes'])).code).toBe(0);
+    expect(readWorkflow().on.push.branches).toEqual(['main']);
+    fs.rmSync(path.join(dir, 'visual.config.json'));
+    fs.rmSync(path.join(dir, '.github'), { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    execFileSync('git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop'], { cwd: dir });
+    expect((await cli(['init', '--yes'])).code).toBe(0);
+    expect(readWorkflow().on.push.branches).toEqual(['develop']);
+  });
+
+  it('a ${{ in the --config path is an input error when the workflow is written, and fine with --no-workflow', async () => {
+    const result = await cli(['init', '--yes', '--config', 'a${{ x }}.json']);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain('The config path must not contain "${{"');
+    expect(result.stderr).not.toContain('INTERNAL');
+    expect(listFiles(dir)).toEqual([]);
+    const configOnly = await cli(['init', '--yes', '--no-workflow', '--config', 'a${{ x }}.json']);
+    expect(configOnly.code).toBe(0);
+    expect(listFiles(dir)).toEqual(['a${{ x }}.json']);
   });
 });

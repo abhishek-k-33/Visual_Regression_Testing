@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import readline from 'node:readline/promises';
 import { validateConfig } from './config.js';
@@ -41,8 +42,11 @@ export const GITIGNORE_LINES = Object.freeze([
 ]);
 
 // Newlines and other control characters, invisible format characters (bidi controls,
-// zero-width) and Unicode line/paragraph separators: never part of a value we write.
-const FORBIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+// zero-width), lone surrogates, noncharacters and Unicode line/paragraph separators:
+// never part of a value we write.
+const FORBIDDEN_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\uFDD0-\uFDEF\uFFFE\uFFFF]/u;
+const FALLBACK_BRANCH = 'main';
+const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 // GitHub evaluates ${{ ... }} anywhere in a workflow, also inside quoted strings.
 const GITHUB_EXPRESSION = '${{';
 const VIEWPORT_ENTRY = /^([A-Za-z0-9_-]+)\s*:\s*([1-9]\d{0,4})\s*[xX]\s*([1-9]\d{0,4})$/;
@@ -203,7 +207,74 @@ export function resolveTarget(label, text, cwd) {
   if (realRel === '' || realRel === '..' || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
     throw invalid(`${label} leads outside the working directory (through a symbolic link).`);
   }
-  return { abs, rel: rel.split(path.sep).join('/') };
+  return { abs, rel: rel.split(path.sep).join('/'), root: cwd };
+}
+
+/**
+ * Whether init may ask questions: stdin and stdout must both be terminals (with either
+ * one redirected, the questions would go unseen or be answered by a file).
+ *
+ * @param {{ isTTY?: boolean }} [stdin]
+ * @param {{ isTTY?: boolean }} [stdout]
+ * @returns {boolean}
+ */
+export function isInteractiveTerminal(stdin, stdout) {
+  return Boolean(stdin?.isTTY && stdout?.isTTY);
+}
+
+/**
+ * How the workflow installs the project's dependencies, from the lockfile in `cwd`
+ * (the repository root): npm ci, or pnpm / yarn through corepack (part of Node.js 22)
+ * with a frozen lockfile. Without a lockfile: npm install if there is a package.json,
+ * else no install step; both with a warning.
+ *
+ * @param {string} cwd
+ * @returns {{ commands: string[], lockfile: string|null, warning: string|null }}
+ */
+export function detectInstall(cwd) {
+  const has = (name) => fs.existsSync(path.join(cwd, name));
+  for (const [lockfile, commands] of [
+    ['package-lock.json', ['npm ci']],
+    ['npm-shrinkwrap.json', ['npm ci']],
+    ['pnpm-lock.yaml', ['corepack enable', 'pnpm install --frozen-lockfile']],
+    ['yarn.lock', ['corepack enable', 'yarn install --frozen-lockfile']]
+  ]) {
+    if (has(lockfile)) return { commands, lockfile, warning: null };
+  }
+  if (has('package.json')) {
+    return {
+      commands: ['npm install'],
+      lockfile: null,
+      warning: 'No lockfile (package-lock.json, pnpm-lock.yaml or yarn.lock), so the workflow runs `npm install`. Commit a lockfile for repeatable installs, and change the step to `npm ci` (or your package manager\'s frozen install).'
+    };
+  }
+  return {
+    commands: [],
+    lockfile: null,
+    warning: 'No package.json or lockfile here, so the workflow has no install step. Add one before "Start the app" if your app needs it.'
+  };
+}
+
+/**
+ * The repository's default branch: origin's HEAD (`git symbolic-ref --short
+ * refs/remotes/origin/HEAD`, without "origin/"), or "main" when git, the remote HEAD or
+ * a plain branch name is missing.
+ *
+ * @param {string} cwd
+ * @param {{ run?: typeof execFileSync }} [options]
+ * @returns {string}
+ */
+export function detectDefaultBranch(cwd, { run = execFileSync } = {}) {
+  try {
+    const out = String(run('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], {
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000
+    })).trim();
+    const branch = out.replace(/^origin\//, '');
+    if (SAFE_BRANCH.test(branch) && branch !== 'HEAD' && !branch.includes('..')) return branch;
+  } catch {
+    // not a git repository, no remote HEAD, no git: the fallback
+  }
+  return FALLBACK_BRANCH;
 }
 
 /**
@@ -237,10 +308,15 @@ export function yamlString(value) {
  * @param {string} options.startCommand - Validated start command
  * @param {string} options.ref - Action ref, e.g. "v0" (see actionRef)
  * @param {string|null} [options.configPath] - Config path relative to the repository root, when not the default
+ * @param {string[]} [options.install] - Install commands from detectInstall (constants), each its own step
+ * @param {string} [options.branch] - The default branch, for the push trigger
  * @returns {string}
  */
-export function renderWorkflow({ baseUrl, startCommand, ref, configPath = null }) {
+export function renderWorkflow({ baseUrl, startCommand, ref, configPath = null, install = ['npm ci'], branch = FALLBACK_BRANCH }) {
   const configLine = configPath ? `\n          config: ${yamlString(configPath)}` : '';
+  const yarnNote = install.some((command) => command.startsWith('yarn ')) ? '      # Yarn 2 or newer: yarn install --immutable\n' : '';
+  // Fixed commands from detectInstall (never user input), so written plain like the rest of the template.
+  const installLines = install.map((command) => `      - run: ${command}\n`).join('');
   return `# Visual regression checks with visual-ci, created by \`visual-ci init\`.
 # Docs: ${DOCS_URL}
 #
@@ -257,7 +333,7 @@ name: Visual regression
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [${yamlString(branch)}]
 
 permissions:
   contents: read
@@ -278,8 +354,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci
-      # The command is passed as data (START_COMMAND), so quotes or a # in it can't
+${yarnNote}${installLines}      # The command is passed as data (START_COMMAND), so quotes or a # in it can't
       # change this step. It runs in the background; the action waits for the app.
       - name: Start the app
         env:
@@ -302,15 +377,48 @@ export function renderConfig(config) {
   return `${JSON.stringify({ baseUrl, routes, viewports, maskSelectors, threshold }, null, 2)}\n`;
 }
 
-/** Any entry at the path, also a dangling symlink, counts as existing. */
-function exists(abs) {
-  return fs.lstatSync(abs, { throwIfNoEntry: false }) !== undefined;
+/**
+ * Why init can't create this file, as a short clause, or null: a folder on the way
+ * that is a file or a symlink to nothing, or an entry at the path itself (also a
+ * dangling symlink). Folders that don't exist yet are fine (they are created).
+ *
+ * @param {{ abs: string, rel: string, root?: string }} target
+ * @returns {string|null}
+ */
+export function targetProblem(target) {
+  const root = target.root ?? path.dirname(target.abs);
+  const shown = (p) => path.relative(root, p).split(path.sep).join('/');
+  let current = root;
+  for (const part of path.relative(root, path.dirname(target.abs)).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    let entry;
+    try {
+      entry = fs.lstatSync(current, { throwIfNoEntry: false });
+      if (!entry) break; // this folder and the rest are created
+      if (entry.isSymbolicLink()) {
+        const resolved = fs.statSync(current, { throwIfNoEntry: false });
+        if (!resolved) return `${shown(current)} is a symbolic link to nothing, not a folder`;
+        if (!resolved.isDirectory()) return `${shown(current)} is a file, not a folder`;
+      } else if (!entry.isDirectory()) {
+        return `${shown(current)} is a file, not a folder`;
+      }
+    } catch (err) {
+      return `${shown(current)} can't be used as a folder (${err?.code ?? err})`;
+    }
+  }
+  try {
+    if (fs.lstatSync(target.abs, { throwIfNoEntry: false })) return `${target.rel} already exists`;
+  } catch (err) {
+    return `${target.rel} can't be checked (${err?.code ?? err})`;
+  }
+  return null;
 }
 
 function refuseExisting(targets) {
   for (const target of targets) {
-    if (exists(target.abs)) {
-      throw invalid(`${target.rel} already exists. init never overwrites a file, so nothing was written: move it away first${target.isConfig ? ', or pick another path with --config' : ''}.`);
+    const problem = targetProblem(target);
+    if (problem) {
+      throw invalid(`${problem}. init never overwrites or replaces anything, so nothing was written: move it away first${target.isConfig ? ', or pick another path with --config' : ''}.`);
     }
   }
 }
@@ -332,31 +440,48 @@ function removeCreatedDirs(dir, first) {
 }
 
 /**
- * Writes every file with flag wx (never replacing one). All or nothing: if one write
- * fails, the files and folders already created are removed again.
+ * Writes every file, opened with flag wx (never replacing one). All or nothing: if a
+ * step fails, the files created so far (also one only partly written) and the folders
+ * created for them are removed again; a file whose open failed is never touched.
  *
- * @param {{ abs: string, rel: string, content: string }[]} files
+ * @param {{ abs: string, rel: string, root?: string, content: string }[]} files
  */
-export function writeAllNew(files, { writeFile = fs.writeFileSync } = {}) {
+export function writeAllNew(files) {
   refuseExisting(files);
   const createdFiles = [];
   const createdDirs = [];
+  let current = null;
+  let step = null;
   try {
     for (const file of files) {
+      current = file;
       const dir = path.dirname(file.abs);
+      step = 'mkdir';
       const first = fs.mkdirSync(dir, { recursive: true });
       if (first) createdDirs.push({ dir, first });
-      writeFile(file.abs, file.content, { encoding: 'utf8', flag: 'wx' });
-      createdFiles.push(file.abs);
+      step = 'open';
+      const fd = fs.openSync(file.abs, 'wx');
+      createdFiles.push(file.abs); // ours from here on, even if a write fails
+      step = 'write';
+      try {
+        const buffer = Buffer.from(file.content, 'utf8');
+        let offset = 0;
+        while (offset < buffer.length) offset += fs.writeSync(fd, buffer, offset, buffer.length - offset);
+      } finally {
+        fs.closeSync(fd);
+      }
     }
   } catch (err) {
     for (const abs of createdFiles.reverse()) fs.rmSync(abs, { force: true });
     for (const { dir, first } of createdDirs.reverse()) removeCreatedDirs(dir, first);
-    const failed = files.find((file) => !createdFiles.includes(file.abs));
-    if (err?.code === 'EEXIST') {
-      throw invalid(`${failed?.rel ?? 'A target'} already exists. init never overwrites a file, so nothing was written.`);
+    const name = current?.rel ?? 'the files';
+    if (step === 'open' && err?.code === 'EEXIST') {
+      throw invalid(`${name} already exists. init never overwrites a file, so nothing was written.`);
     }
-    throw new CliError('INTERNAL', `Could not write ${failed?.rel ?? 'the files'}: ${err?.message ?? err}. Nothing was written.`, { cause: err });
+    if (err?.code === 'ENOTDIR' || (step === 'mkdir' && err?.code === 'EEXIST')) {
+      throw invalid(`A folder on the way to ${name} is a file. Nothing was written.`);
+    }
+    throw new CliError('INTERNAL', `Could not write ${name}: ${err?.message ?? err}. Nothing was written.`, { cause: err });
   }
 }
 
@@ -425,7 +550,7 @@ async function askUntilValid(prompter, output, question, fallback, parse) {
 
 function usageForNonInteractive(command) {
   return [
-    'stdin is not a terminal, so init cannot ask its questions. Pass --yes, plus any of these flags (the rest keep their defaults):',
+    'init asks its questions only on a terminal (stdin and stdout), and this is not one. Pass --yes, plus any of these flags (the rest keep their defaults):',
     `  -u, --base-url <url>        default ${DEFAULTS.baseUrl}`,
     `  --routes <list>             default ${DEFAULTS.routes} (comma-separated, each starting with /)`,
     `  --viewports <list>          default ${DEFAULTS.viewports}`,
@@ -452,10 +577,11 @@ function usageForNonInteractive(command) {
  * @param {NodeJS.ReadableStream} [env.input=process.stdin]
  * @param {NodeJS.WritableStream} [env.output=process.stdout]
  * @param {NodeJS.WritableStream} [env.errorOutput=process.stderr]
- * @param {boolean} [env.isTTY=process.stdin.isTTY] - Whether questions may be asked
+ * @param {boolean} [env.isTTY] - Whether questions may be asked (default: stdin and stdout are terminals)
  * @param {boolean} [env.terminal=isTTY] - readline terminal mode (Ctrl+C arrives as input)
  * @param {string} [env.version=getToolVersion()] - Picks the action ref (see actionRef)
  * @param {string} [env.command] - How to run visual-ci, for the hints (default cliCommand())
+ * @param {string} [env.defaultBranch] - The push trigger's branch (default detectDefaultBranch())
  * @returns {Promise<number>} The exit code: 0, or 2 for any error or a cancel
  */
 export async function runInit(options = {}, env = {}) {
@@ -464,7 +590,7 @@ export async function runInit(options = {}, env = {}) {
     input = process.stdin,
     output = process.stdout,
     errorOutput = process.stderr,
-    isTTY = Boolean(process.stdin.isTTY),
+    isTTY = isInteractiveTerminal(process.stdin, process.stdout),
     version = getToolVersion()
   } = env;
   const terminal = env.terminal ?? isTTY;
@@ -486,25 +612,39 @@ export async function runInit(options = {}, env = {}) {
     if (options.workflow === false && given.startCommand !== undefined) {
       throw invalid('--start-command is only used by the workflow: leave it out with --no-workflow.');
     }
+    // The config path goes into the workflow (the action's config input).
+    if (options.workflow !== false && configTarget.rel.includes(GITHUB_EXPRESSION)) {
+      throw invalid('The config path must not contain "${{": GitHub Actions would evaluate it in the workflow. Pick another path, or pass --no-workflow.');
+    }
 
     const interactive = !options.yes;
     if (interactive && !isTTY) throw invalid(usageForNonInteractive(command));
 
-    // Before the questions, so nobody answers them all for nothing.
-    refuseExisting(options.workflow === true ? [configTarget, workflowTarget] : [configTarget]);
+    // Before the questions, so nobody answers them all for nothing. On a terminal, a
+    // workflow that can't be written only turns the workflow question's default to no.
+    const workflowDecided = options.workflow ?? (interactive ? undefined : DEFAULTS.workflow);
+    refuseExisting(workflowDecided === true ? [configTarget, workflowTarget] : [configTarget]);
+    const workflowBlocked = workflowDecided === undefined ? targetProblem(workflowTarget) : null;
 
     const answers = { ...given };
     if (interactive) {
       prompter = createPrompter({ input, output, terminal });
       say(`visual-ci init: writes ${configTarget.rel} and, if you like, ${WORKFLOW_PATH}.`);
       say('Press Enter to keep the [default]; Ctrl+C cancels without writing anything.');
+      if (workflowBlocked) {
+        say(`Note: ${workflowBlocked}, so the workflow question defaults to no (init never overwrites anything).`);
+      }
       say();
       answers.baseUrl ??= await askUntilValid(prompter, output, `Base URL of your app (http or https) [${DEFAULTS.baseUrl}]: `, DEFAULTS.baseUrl, parseBaseUrl);
       answers.routes ??= await askUntilValid(prompter, output, `Routes to capture, comma-separated, each starting with / [${DEFAULTS.routes}]: `, DEFAULTS.routes, parseRoutes);
       answers.viewports ??= await askUntilValid(prompter, output, `Viewports as name:WIDTHxHEIGHT, comma-separated [${DEFAULTS.viewports}]: `, DEFAULTS.viewports, parseViewports);
-      answers.workflow = options.workflow ?? await askUntilValid(prompter, output, `Create the GitHub Actions workflow ${WORKFLOW_PATH}? [Y/n]: `, 'y', (text) => parseYesNo(text, true));
+      const workflowDefault = !workflowBlocked;
+      answers.workflow = options.workflow ?? await askUntilValid(prompter, output, `Create the GitHub Actions workflow ${WORKFLOW_PATH}? ${workflowDefault ? '[Y/n]' : '[y/N]'}: `, workflowDefault ? 'y' : 'n', (text) => parseYesNo(text, workflowDefault));
+      if (!answers.workflow && given.startCommand !== undefined) {
+        throw invalid('--start-command is only used by the workflow: leave it out, or answer y to create the workflow.');
+      }
       if (answers.workflow) {
-        answers.startCommand ??= await askUntilValid(prompter, output, `Command that starts your app in CI, run in the background (it must serve ${answers.baseUrl}) [${DEFAULTS.startCommand}]: `, DEFAULTS.startCommand, parseStartCommand);
+        answers.startCommand ??= await askUntilValid(prompter, output, `Command that starts your app in CI, run in the background, e.g. npm run build && npm start (it must serve ${answers.baseUrl}) [${DEFAULTS.startCommand}]: `, DEFAULTS.startCommand, parseStartCommand);
       }
       prompter.close();
       prompter = null;
@@ -525,6 +665,7 @@ export async function runInit(options = {}, env = {}) {
     }
 
     const files = [{ ...configTarget, content: renderConfig(config) }];
+    const install = answers.workflow ? detectInstall(cwd) : null;
     if (answers.workflow) {
       const ref = actionRef(version);
       if (!ref) {
@@ -536,7 +677,9 @@ export async function runInit(options = {}, env = {}) {
           baseUrl: config.baseUrl,
           startCommand: answers.startCommand,
           ref,
-          configPath: configTarget.rel === DEFAULTS.config ? null : configTarget.rel
+          configPath: configTarget.rel === DEFAULTS.config ? null : configTarget.rel,
+          install: install.commands,
+          branch: env.defaultBranch ?? detectDefaultBranch(cwd)
         })
       });
     }
@@ -548,6 +691,7 @@ export async function runInit(options = {}, env = {}) {
     if (answers.workflow) {
       say();
       say(`The workflow starts your app with \`${sanitizeMessage(answers.startCommand)}\` and tests ${sanitizeMessage(config.baseUrl)}: the app must listen there in CI.`);
+      if (install.lockfile) say(`It installs the dependencies with \`${install.commands.join(' && ')}\` (from ${install.lockfile}).`);
     }
     say();
     say('Next steps:');
@@ -564,6 +708,7 @@ export async function runInit(options = {}, env = {}) {
     say();
     say('Add these lines to your .gitignore (init does not change it):');
     for (const line of GITIGNORE_LINES) say(`  ${line}`);
+    if (install?.warning) errorOutput.write(`\n[WARN] init: ${install.warning}\n`);
     return EXIT.PASS;
   } catch (err) {
     prompter?.close();
