@@ -629,3 +629,101 @@ describe('performance budget', () => {
     expect(elapsed).toBeLessThan(300);
   });
 });
+
+describe('validateChanges: per-kind rules and status consistency (review #11)', () => {
+  const doc = (changes, status = 'explained', extra = {}) => ({
+    schema: 'visual-ci-changes', version: 1, status, unavailable_reason: null,
+    image: { width: 1, height: 1, baseline_height: 1, current_height: 1 }, page_height_change: null, page_width_change: null,
+    regions: [{ id: 1, box: [0, 0, 1, 1], pixels: 1, more: 0, changes }], regions_truncated: false, styles_truncated: false, ...extra
+  });
+  const entry = (kind, extra = {}) => ({ kind, selector: 'a', tag: 'a', props: [], props_more: 0, text: null, box: null, move: null, cause: null, hint: null, ...extra });
+
+  it.each([
+    ['moved without move', entry('moved'), /move/],
+    ['text without text', entry('text'), /text/],
+    ['resized without box', entry('resized'), /box/],
+    ['resized with only one box', entry('resized', { box: { from: null, to: [0, 0, 1, 1] } }), /box/],
+    ['added without its new box', entry('added'), /box/],
+    ['removed with a new box', entry('removed', { box: { from: null, to: [0, 0, 1, 1] } }), /box/]
+  ])('refuses %s (formatting it would fail)', (_label, change, message) => {
+    expect(() => validateChanges(doc([change]))).toThrow(message);
+    expect(() => validateChanges(doc([change]), { strict: false })).toThrow(message);
+  });
+
+  it.each([
+    ['explained with only unexplained entries', [entry('unexplained', { hint: 'canvas' })], 'explained'],
+    ['unexplained with an explained entry', [entry('text', { text: { from: 'a', to: 'b' } })], 'unexplained'],
+    ['partial with every region explained', [entry('text', { text: { from: 'a', to: 'b' } })], 'partial'],
+    ['a region without entries', [], 'explained']
+  ])('refuses a status that contradicts the entries: %s', (_label, changes, status) => {
+    expect(() => validateChanges(doc(changes, status))).toThrow(/status|entries/);
+  });
+
+  it('accepts the consistent statuses, including partial for a page size change without regions', () => {
+    expect(() => validateChanges(doc([entry('unexplained', { hint: 'canvas' })], 'unexplained'))).not.toThrow();
+    expect(() => validateChanges({ ...doc([], 'partial'), regions: [], page_width_change: { from: 1, to: 2 } })).not.toThrow();
+    expect(() => validateChanges({ ...doc([], 'unexplained'), regions: [] })).not.toThrow();
+    expect(() => validateChanges({ ...doc([], 'partial'), regions: [] })).toThrow(/status/);
+  });
+});
+
+describe('validateChanges: strict for the writer, lenient for readers (review #10)', () => {
+  const real = () => explain([[20, 15, 50, 10]], sidecar([body(), { tag: 'h1', sel: 'h1', box: [10, 10, 300, 40] }]), sidecar([body(), { tag: 'h1', sel: 'h1', box: [10, 10, 300, 40], css: { color: 'red' } }]));
+  it.each([
+    ['the top level', (d) => { d.future = { x: 1 }; }],
+    ['image', (d) => { d.image.dpr = 2; }],
+    ['a region', (d) => { d.regions[0].label = 'x'; }],
+    ['an entry', (d) => { d.regions[0].changes[0].confidence = 0.5; }],
+    ['a property', (d) => { d.regions[0].changes[0].props[0].important = true; }]
+  ])('an unknown key in %s: refused by default (strict), ignored with { strict: false }', (_label, mutate) => {
+    const d = real();
+    mutate(d);
+    expect(() => validateChanges(d)).toThrow(/unknown key/);
+    expect(validateChanges(d, { strict: false })).toBe(d);
+  });
+
+  it('lenient still refuses what it knows to be wrong', () => {
+    const d = real();
+    d.regions[0].changes[0].selector = 'h1‮';
+    expect(() => validateChanges(d, { strict: false })).toThrow(/control or invisible/);
+    const e = real();
+    e.version = 2;
+    expect(() => validateChanges(e, { strict: false })).toThrow(/version/);
+  });
+});
+
+describe('format never throws on a document validateChanges accepts', () => {
+  const kinds = ['style', 'text', 'resized', 'moved', 'added', 'removed', 'unexplained'];
+  const boxes = [null, { from: [0, 0, 1, 1], to: [0, 0, 2, 2] }, { from: null, to: [0, 0, 1, 1] }, { from: [0, 0, 1, 1], to: null }];
+  const texts = [null, { from: 'a', to: 'b' }, { from: null, to: 'b' }, { from: 'a', to: null }];
+  const moves = [null, { dx: 1.5, dy: -2 }];
+  const causes = [null, { selector: 'p', prop: 'margin-top', from: '1px', to: '2px' }, { selector: 'p', kind: 'text' }, { selector: 'p', kind: 'added' }];
+  const hints = [null, 'image', 'canvas', 'font-or-rendering'];
+  const selectors = [['a', 'a'], [null, null]];
+  const propsList = [[], [{ name: 'color', from: 'x', to: 'y' }]];
+
+  it('every combination of entry fields (and page size changes)', () => {
+    let accepted = 0;
+    for (const kind of kinds) for (const box of boxes) for (const text of texts) for (const move of moves) for (const cause of causes)
+      for (const hint of hints) for (const [selector, tag] of selectors) for (const props of propsList) for (const more of [0, 3]) {
+        const change = { kind, selector, tag, props, props_more: more, text, box, move, cause, hint };
+        const status = kind === 'unexplained' ? 'unexplained' : 'explained';
+        for (const page of [null, { from: 1, to: 2 }]) {
+          const d = {
+            schema: 'visual-ci-changes', version: 1, status, unavailable_reason: null,
+            image: { width: 1, height: 1, baseline_height: 1, current_height: 1 }, page_height_change: page, page_width_change: page,
+            regions: [{ id: 1, box: [0, 0, 1, 1], pixels: 1, more: 0, changes: [change, { ...change, extra: 1 }] }],
+            regions_truncated: false, styles_truncated: false
+          };
+          try {
+            validateChanges(d, { strict: false });
+          } catch {
+            continue;
+          }
+          accepted++;
+          expect(() => [headline(d), summaryLines(d), explanationSummary(d)]).not.toThrow();
+        }
+      }
+    expect(accepted).toBeGreaterThan(50);
+  });
+});
