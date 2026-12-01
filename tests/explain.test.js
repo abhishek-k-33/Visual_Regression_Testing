@@ -740,5 +740,5 @@ describe('format never throws on a document validateChanges accepts', () => {
         }
       }
     expect(accepted).toBeGreaterThan(50);
-  });
+  }, 60000); // ~3 s alone; the full parallel suite can push it past the 5 s default
 });
