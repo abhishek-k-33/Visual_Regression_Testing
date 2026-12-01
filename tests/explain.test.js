@@ -623,18 +623,25 @@ describe('performance budget', () => {
     const rects = Array.from({ length: 20 }, (_, i) => [(i % 4) * 300, Math.floor(i / 4) * 1500 + 15, 200, 60]);
     const mask = maskWith(1280, 8000, rects);
     const image = { width: 1280, height: 8000, baseline_height: 8000, current_height: 8000 };
-    const once = () => {
+    const once = (stats) => {
       const found = diffRegions(mask);
-      const { doc } = fitChanges(explainChanges({ regions: found, baseline, current, image }));
+      const { doc } = fitChanges(explainChanges({ regions: found, baseline, current, image, stats }), undefined, { stats });
       return validateChanges(doc);
     };
     once(); // warm-up (JIT)
+    const stats = {};
     const started = performance.now();
-    const doc = once();
+    const doc = once(stats);
     const elapsed = performance.now() - started;
     expect(doc.regions).toHaveLength(20);
     expect(doc.regions.every((r) => r.changes.length > 0)).toBe(true);
-    expect(elapsed).toBeLessThan(300);
+    // The shape of the work, independent of the machine: causes only for shown entries,
+    // each parent's siblings grouped once, one serialisation when it already fits.
+    expect(stats.causeCalls).toBeLessThanOrEqual(20 * 10);
+    expect(stats.siblingSteps ?? 0).toBeLessThanOrEqual(2 * 2001 + 200 * 64);
+    expect(stats.pass3Comparisons ?? 0).toBeLessThanOrEqual(2001 * 9 * 32);
+    expect(stats.serializations).toBe(1);
+    expect(elapsed).toBeLessThan(300); // measured: about 40 ms
   });
 });
 
