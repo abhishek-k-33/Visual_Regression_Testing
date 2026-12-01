@@ -4,11 +4,15 @@
  *
  * Three passes, each only over what is still unpaired, all linear (maps and a spatial
  * grid, no pairwise search):
- *   1. the same selector, k-th with k-th among duplicates (document order). Except when
- *      both have text, the texts differ, and the baseline's text still exists on an
- *      unpaired current element of the same tag: an element was inserted before it and
- *      shifted the :nth-of-type indexes, so pass 2 pairs it by its text instead;
- *   2. the same tag and the same (non-empty) own text, in document order;
+ *   1. the same selector, k-th with k-th among duplicates (document order). Except for a
+ *      positional selector (with :nth-of-type) whose element's content (own text, else
+ *      image file name) differs, while another current element of the same kind (the
+ *      same selector once :nth-of-type indexes are removed: a sibling, or the same item
+ *      of another list entry) carries the old content and is not simply in its own old
+ *      place (no baseline element of its selector has that content): an element was
+ *      inserted before it and shifted the indexes, so pass 2 pairs it by content;
+ *   2. the same tag and the same content (own text, else image file name), in document
+ *      order;
  *   3. the same tag, nearest box centre within `maxDistance` px (greedy, document order),
  *      among at most `maxPerCell` candidates per grid cell (a pile of identical elements
  *      at one spot can't make it quadratic; the rest stay unpaired).
@@ -52,14 +56,41 @@ export function matchElements(baseline, current, {
     baseToCur[b] = c;
     curToBase[c] = b;
   };
-  const textKey = (el) => (el.t ? `${el.tag}\u0000${el.t}` : null);
+  // An element's content: its own text, else (an image) its file name.
+  const textKey = (el) => (el.t ? `${el.tag}\u0000t\u0000${el.t}` : el.src ? `${el.tag}\u0000s\u0000${el.src}` : null);
+  const shape = (sel) => sel.replace(/:nth-of-type\(\d+\)/g, '');
 
-  // Texts of current elements, to notice a shifted :nth-of-type (see pass 1).
+  // Content of current elements, and of baseline elements per selector, to notice a
+  // shifted :nth-of-type (see pass 1).
   const currentTexts = new Map();
   C.forEach((el, i) => {
     const key = textKey(el);
     if (key) push(currentTexts, key, i);
   });
+  const baselineContent = new Map(); // selector -> set of content keys
+  B.forEach((el) => {
+    const key = textKey(el);
+    if (!key) return;
+    let set = baselineContent.get(el.sel);
+    if (!set) baselineContent.set(el.sel, (set = new Set()));
+    set.add(key);
+  });
+  /** Whether the baseline element's content moved to another item of the same kind. */
+  const MAX_HOLDERS = 32;
+  const shifted = (el, c) => {
+    const key = textKey(el);
+    if (!key || key === textKey(C[c]) || !el.sel.includes(':nth-of-type(')) return false;
+    const holders = currentTexts.get(key);
+    if (!holders) return false;
+    const kind = shape(el.sel);
+    for (let k = 0; k < holders.length && k < MAX_HOLDERS; k++) {
+      const i = holders[k];
+      if (i === c || shape(C[i].sel) !== kind) continue;
+      if (baselineContent.get(C[i].sel)?.has(key)) continue; // still in its own old place
+      return true;
+    }
+    return false;
+  };
 
   // Pass 1: selector.
   const bySelector = new Map();
@@ -72,11 +103,7 @@ export function matchElements(baseline, current, {
     const k = used.get(el.sel) || 0;
     if (k >= list.length) return;
     const c = list[k];
-    const other = C[c];
-    if (el.t && other.t && el.t !== other.t && other.tag === el.tag) {
-      const sameText = currentTexts.get(textKey(el));
-      if (sameText && sameText.some((i) => i !== c)) return; // leave it to pass 2 (k is not used up)
-    }
+    if (shifted(el, c)) return; // leave it to pass 2 (k is not used up)
     used.set(el.sel, k + 1);
     pair(b, c);
   });
