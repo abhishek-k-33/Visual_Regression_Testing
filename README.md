@@ -97,7 +97,11 @@ Visual Regression Testing Project/
 │   │   ├── display.js             # redactUrl (credentials/tokens), display paths, host path redaction
 │   │   ├── jsonTarget.js          # --json target checks (never run.json/summary, even via links or case)
 │   │   ├── logger.js              # Human output; moves to stderr with `--json -`
-│   │   ├── naming.js              # Screenshot file names; rejects route/viewport pairs that would collide
+│   │   ├── naming.js              # Screenshot file names (snapshotFiles: png, diff, styles, changes); rejects colliding pairs
+│   │   ├── styles/                # "What changed" data (1.1.0): computed-style sidecars next to each screenshot
+│   │   │   ├── properties.js      # The computed CSS properties recorded per element
+│   │   │   ├── collect.js         # Self-contained in-page collector (visible, unmasked elements; selectors; text)
+│   │   │   └── sidecar.js         # visual-ci-styles v1: build, size cap, write, validated read, promote with a baseline
 │   │   ├── config.js              # Config loader with comment-stripping parser
 │   │   └── reporter.js            # Markdown report generator & GITHUB_STEP_SUMMARY
 │   ├── ci/
@@ -105,6 +109,7 @@ Visual Regression Testing Project/
 │   │   └── prComment.js           # The action's pull request comment: render the result, update the bot's sticky comment
 │   ├── shared/
 │   │   ├── text.js                # No-dependency text helpers (sanitizeForDisplay, mdCode) for the CLI, the server and the action
+│   │   ├── schemas.js             # validateStyles(): strict checks for styles sidecars, used by every reader
 │   │   └── packageSpec.js         # Printed npx commands pin the npm package: `visual-regression-ci@<version>`
 │   └── server/                    # Web review dashboard & REST API
 │       ├── app.js                 # Express server configuration; startServer({ port, host })
@@ -165,6 +170,11 @@ Visual Regression Testing Project/
     ├── per-run-baselines.test.js  # Per-run baseline copies, stale-approval conflicts, DB migration
     ├── approve-all.test.js        # Approve all pending: all-or-nothing batch, conflicts, rollback on failure
     ├── approve-all-api.test.js    # POST /api/runs/:id/approve-all, CSRF, and the run page button
+    ├── approve-styles.test.js     # Approval moves the styles sidecar with its PNG: removal, rollback, symlinks, 409
+    ├── styles-sidecar.test.js     # snapshotFiles, explain config, validateStyles, sidecar size cap/read/promote, git settings
+    ├── styles-capture.test.js     # Chromium: what the collector records and skips, masks, byte-identical PNG, time budget
+    ├── styles-baselines.test.js   # Sidecars follow new baselines, per-run copies and --update-baselines; run.json fields
+    ├── import-compat.test.js      # A 1.1.0 run (fixtures/run-1.1.0) still imports with the 1.0.0 importer
     ├── compare.test.js            # Pixel comparison and padding tests
     ├── config.test.js             # Config validation and path traversal tests
     ├── db.test.js                 # SQLite queries and path jail tests
@@ -302,6 +312,7 @@ Configure your target URL, routes, viewports, and masking rules in `visual.confi
 | `viewports` | `object[]` | Desktop & Mobile | Viewport dimensions (`name`, `width`, `height`). |
 | `maskSelectors` | `string[]` | `[]` | Selectors whose elements are painted over with solid black boxes (`#000000`) in the screenshot, using Playwright's screenshot `mask`. CSS selectors work (Playwright selector syntax is also accepted); pseudo-elements such as `::after` are not supported, and an invalid entry fails the capture with an error naming it. |
 | `threshold` | `number` | `0.01` | Maximum allowable pixel mismatch ratio (0.01 = 1.0%). |
+| `explain` | `object` | `{ "enabled": true, "maxElements": 2000 }` | **Since 1.1.0.** Records the computed styles of each page next to its screenshot, for the coming "what changed" panel (see [What changed: styles sidecars](#9-what-changed-styles-sidecars-in-progress)). `enabled: false` writes no sidecars; `maxElements` (1 to 10000) caps how many elements one sidecar keeps. Unknown keys are refused. |
 | `storageDir` | `string` | `"./storage"` | Directory (inside the project) for baselines, runs and the SQLite DB. The CLI and the dashboard both use it; the dashboard reads it from `./visual.config.json`. `docker-compose.yml` mounts `./storage`, so update the volumes if you change it, and add `<storageDir>/runs/` to `.gitignore` (databases are already ignored). |
 
 ### Environment Variables
@@ -484,7 +495,7 @@ Create or update them **inside the Docker image**, the same environment CI uses,
 ```bash
 npm run demo:serve                 # or start your own app
 npm run docker:update-baselines    # writes storage/baselines/*.png
-git add storage/baselines && git commit -m "test: update visual baselines"
+git add storage/baselines && git commit -m "test: update visual baselines"   # PNGs and their .styles.json sidecars
 ```
 
 Baselines captured outside the container (or approved in the dashboard after a non-Docker run) may differ slightly from CI's rendering. `npm run demo` and the `verify-phase-*` scripts use their own `__vrt_*.png` baselines, which are git-ignored.
@@ -562,6 +573,16 @@ visual-ci init [options]
 - **The workflow** runs on pull requests and on pushes to the default branch (origin's `HEAD`, from `git symbolic-ref refs/remotes/origin/HEAD`; `main` when that is unknown), with `contents: read` and `pull-requests: write` (for the [pull request comment](#pull-request-comment)) and one concurrent run per pull request (a newer push cancels the older run). It checks out with `persist-credentials: false`, sets up Node.js 22, installs the dependencies to match the lockfile (`npm ci` for `package-lock.json`; `corepack enable` and then `pnpm install --frozen-lockfile` or `yarn install --frozen-lockfile` for `pnpm-lock.yaml` or `yarn.lock`; `npm install` with a warning when there is a `package.json` but no lockfile; no install step, also with a warning, when there is neither), starts your app in the background with the start command (passed to `bash -c` through an environment variable, so quotes or a `#` in it can't change the step) and runs the action with `base-url` and `wait-on` set to the base URL (and `config` when it is not `visual.config.json`). The action is pinned to the major version of the visual-ci you ran: `@v0` for 0.x, `@v1` from 1.0.0 (a prerelease pins its exact tag, which never moves `@v1`).
 - **Baselines.** The workflow's check fails until baselines are committed. Create them with the same Docker image CI uses, or fonts and anti-aliasing differ: run the workflow once with `update-baselines: true` and `upload-artifact: always` and commit the PNGs from the artifact, or render them locally in the image (see [Baselines in your repo](#baselines-in-your-repo)). `visual-ci test --update-baselines` on your machine gives you baselines for local checks.
 - **`.gitignore`.** It prints the lines to add (`storage/runs/`, `storage/*.sqlite*`, `storage/.upload-*`, and the approval temp files in `storage/baselines/`), but never changes `.gitignore` itself.
+
+### 9. What changed: styles sidecars (in progress)
+
+**Since 1.1.0, feature in progress.** A failing snapshot will soon say *what* changed ("the heading's colour went from blue to red", "the card moved 12px down"), not only *where* pixels differ. 1.1.0 collects the data; the dashboard panel that shows it comes in a later release.
+
+- **What is written.** Next to every screenshot, `visual-ci test` and `capture` write `<name>.styles.json` (e.g. `index-desktop.styles.json` next to `index-desktop.png`): for every visible element, its tag, a short selector, its box in page pixels, about 40 computed CSS properties (layout, box model, colours, fonts) and its own text. Elements are recorded in document order, at most `explain.maxElements` of them, and a sidecar stays under 1 MB (texts are dropped first, then elements; the file then says `"truncated": true`). Each sidecar records the SHA-256 of its screenshot, so it can never be paired with the wrong image.
+- **Where.** `runs/<id>/<name>.styles.json` for the screenshot, `runs/<id>/baselines/<name>.styles.json` for the baseline it was compared with, and `baselines/<name>.styles.json` next to each approved baseline. A new baseline, `--update-baselines` and approving in the dashboard all move the sidecar together with its PNG; when the new screenshot has no sidecar, the old baseline sidecar is removed. `run.json` lists them in the optional `styles`, `styles_sha256`, `baseline_styles` and `baseline_styles_sha256` fields (still `version: 1`; older dashboards import these runs and simply ignore the sidecars).
+- **Commit them with your baselines.** `git add storage/baselines` picks them up. Add `*.styles.json -diff linguist-generated` to `.gitattributes` to keep them out of text diffs and GitHub's language stats (this repository does). Baselines captured before 1.1.0 have no sidecar: comparing against them works as before, and "what changed" is just unavailable until they are captured again.
+- **Privacy.** A sidecar stores page text: up to 80 characters of each element's own text, and `<img>` file names. Elements matched by `maskSelectors` are left out completely, with everything inside them. Set `"explain": { "enabled": false }` if your pages show data that must not end up in CI artifacts or in git.
+- **Limits.** Shadow DOM and iframe contents are not recorded (only the host or `<iframe>` element), nor are `::before`/`::after`. Collection happens before the screenshot and does not change it (the PNG is byte-identical with `explain` on or off); it adds roughly 0.1 to 0.3 seconds per screenshot for a page of 2000 elements.
 
 ---
 
@@ -895,7 +916,7 @@ The concurrency group `release` runs one release at a time and never cancels one
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 1211 Vitest unit, integration & browser tests
+# Run all 1328 Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -941,13 +962,18 @@ node tests/verify-phase-5.js
  ✓ tests/pr-comment.test.js (85 tests)
  ✓ tests/release.test.js (113 tests)
  ✓ tests/sync-readme-version.test.js (7 tests)
- ✓ tests/manifest.test.js (19 tests)
+ ✓ tests/manifest.test.js (20 tests)
  ✓ tests/import.test.js (104 tests)
  ✓ tests/upload-import.test.js (24 tests)
  ✓ tests/import-ui.test.js (11 tests)
  ✓ tests/per-run-baselines.test.js (11 tests)
  ✓ tests/approve-all.test.js (21 tests)
  ✓ tests/approve-all-api.test.js (12 tests)
+ ✓ tests/approve-styles.test.js (11 tests)
+ ✓ tests/styles-sidecar.test.js (72 tests)
+ ✓ tests/styles-capture.test.js (17 tests)
+ ✓ tests/styles-baselines.test.js (12 tests)
+ ✓ tests/import-compat.test.js (4 tests)
  ✓ tests/server.test.js (52 tests)
  ✓ tests/serve.test.js (21 tests)
  ✓ tests/storage-dir.test.js (3 tests)
@@ -959,8 +985,8 @@ node tests/verify-phase-5.js
  ✓ tests/a11y-axe.test.js (14 tests)
  ✓ tests/keyboard-ui.test.js (20 tests)
 
- Test Files  42 passed (42)
-      Tests  1211 passed (1211)
+ Test Files  47 passed (47)
+      Tests  1328 passed (1328)
 ```
 
 ---
