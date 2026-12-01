@@ -1,0 +1,111 @@
+import fs from 'node:fs';
+import { diffRegions } from './regions.js';
+import { explainChanges, fitChanges } from './explain.js';
+import { explanationSummary } from './format.js';
+import { readStylesSidecar, fitsFileName, removeIfExists, writeStylesFile } from '../styles/sidecar.js';
+import { CHANGES_LIMITS, validateChanges } from '../../shared/schemas.js';
+
+/**
+ * "What changed" for one DIFF snapshot, as compare.js runs it: regions of the diff
+ * image, the two styles sidecars (loaded and checked here), explainChanges, and
+ * <name>.changes.json written atomically next to the current screenshot.
+ *
+ * It never throws and never changes the test result. When something goes wrong inside
+ * (a bug, or explain.timeoutMs passing), no changes.json is written (an older one at
+ * that path is removed), the result has explanation: null, and `warning` says why; the
+ * CLI prints it. A missing, stale or invalid sidecar is not a failure: the document is
+ * written with status "unavailable" and its reason, and still lists the regions.
+ *
+ * @param {object} input
+ * @param {{ width: number, height: number, data: Uint8Array }} input.diffImage - Decoded diff PNG
+ * @param {{ baseline: { width, height }, current: { width, height } }} input.dimensions
+ * @param {string} input.changesPath - Where to write <name>.changes.json
+ * @param {string|null} input.stylesPath - The current screenshot's sidecar
+ * @param {string} input.currentSha256 - Hash of the current screenshot
+ * @param {string[]} input.baselineStylesPaths - Baseline sidecars to try, in order (the
+ *   run's copy, then the shared baseline's)
+ * @param {string} input.baselineSha256 - Hash of the compared baseline
+ * @param {{ enabled: boolean, timeoutMs?: number }} input.explain
+ * @param {() => number} [input.now]
+ * @returns {{ changesPath: string|null, explanation: object|null, doc: object|null, warning: string|null }}
+ */
+export function explainSnapshot({
+  diffImage, dimensions, changesPath, stylesPath, currentSha256, baselineStylesPaths, baselineSha256, explain,
+  now = Date.now
+}) {
+  const started = now();
+  const timeoutMs = explain.timeoutMs ?? 5000;
+  const canWrite = Boolean(changesPath) && fitsFileName(changesPath);
+  try {
+    if (canWrite) removeIfExists(changesPath); // never leave an older run's file behind
+    const found = diffRegions(diffImage, {
+      baselineHeight: dimensions.baseline.height,
+      currentHeight: dimensions.current.height,
+      baselineWidth: dimensions.baseline.width,
+      currentWidth: dimensions.current.width
+    });
+    const image = {
+      width: diffImage.width,
+      height: diffImage.height,
+      baseline_height: dimensions.baseline.height,
+      current_height: dimensions.current.height
+    };
+
+    let reason = null;
+    let baseline = null;
+    let current = null;
+    if (!explain.enabled) {
+      reason = 'explain-disabled';
+    } else {
+      let refused = false;
+      for (const file of baselineStylesPaths.filter(Boolean)) {
+        const read = readStylesSidecar(file, { pngSha256: baselineSha256 });
+        if (read.available) {
+          baseline = read.styles;
+          break;
+        }
+        if (read.reason !== 'missing') refused = true;
+      }
+      if (!baseline) reason = refused ? 'baseline-styles-mismatch' : 'no-baseline-styles';
+      else {
+        const read = stylesPath ? readStylesSidecar(stylesPath, { pngSha256: currentSha256 }) : { available: false };
+        if (read.available) current = read.styles;
+        else reason = 'no-current-styles';
+      }
+    }
+
+    const doc = explainChanges({
+      regions: found, baseline, current, image, unavailableReason: reason,
+      deadline: started + timeoutMs, timeoutMs, now
+    });
+    const { doc: fitted, text } = fitChanges(doc);
+    validateChanges(fitted); // our own output, checked before it is written
+    let written = null;
+    if (canWrite) {
+      writeStylesFile(changesPath, text); // temp file + rename (any text, not only sidecars)
+      written = changesPath;
+    }
+    return { changesPath: written, explanation: explanationSummary(fitted), doc: fitted, warning: null };
+  } catch (err) {
+    try {
+      if (canWrite) removeIfExists(changesPath);
+    } catch {
+      // nothing more to do
+    }
+    const message = String(err?.message ?? err).split('\n')[0];
+    return { changesPath: null, explanation: null, doc: null, warning: `could not explain what changed: ${message}` };
+  }
+}
+
+/**
+ * The parsed, validated changes.json at `file`. Untrusted input: a symlink, anything but
+ * a regular file, or a file over CHANGES_LIMITS.maxBytes is refused before it is read.
+ *
+ * @throws {Error} When it is refused, unreadable, not JSON or not valid
+ */
+export function readChangesFile(file) {
+  const st = fs.lstatSync(file);
+  if (!st.isFile()) throw new Error('not a regular file');
+  if (st.size > CHANGES_LIMITS.maxBytes) throw new Error('too large');
+  return validateChanges(JSON.parse(fs.readFileSync(file, 'utf8')));
+}

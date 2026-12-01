@@ -133,3 +133,171 @@ export function validateStyles(doc) {
   if (typeof doc.truncated !== 'boolean') fail('truncated must be true or false.');
   return doc;
 }
+
+export const CHANGES_SCHEMA = 'visual-ci-changes';
+export const CHANGES_VERSION = 1;
+
+/** Bounds of a visual-ci-changes v1 document ("what changed", <name>.changes.json). */
+export const CHANGES_LIMITS = Object.freeze({
+  maxBytes: 256 * 1024,
+  maxRegions: 20,
+  maxChangesPerRegion: 10,
+  maxProps: 15, // properties listed per entry
+  maxString: 200, // UTF-16 units of any string
+  maxCount: 1_000_000_000 // pixels, more, props_more
+});
+
+export const CHANGE_STATUSES = Object.freeze(['explained', 'partial', 'unexplained', 'unavailable']);
+export const CHANGE_KINDS = Object.freeze(['style', 'text', 'resized', 'moved', 'added', 'removed', 'unexplained']);
+export const CHANGE_HINTS = Object.freeze(['image', 'canvas', 'font-or-rendering']);
+const CHANGE_REASONS = ['no-baseline-styles', 'no-current-styles', 'baseline-styles-mismatch', 'explain-disabled'];
+const CAUSE_KINDS = ['text', 'added'];
+
+/** Exactly these keys, no others. */
+function checkKeys(v, where, keys) {
+  if (!isPlainObject(v)) fail(`${where} must be an object.`);
+  for (const key of Object.keys(v)) if (!keys.includes(key)) fail(`${where} has an unknown key "${key}".`);
+  for (const key of keys) if (!Object.hasOwn(v, key)) fail(`${where}.${key} is missing.`);
+}
+
+function checkBox(v, where) {
+  const L = STYLES_LIMITS;
+  if (!Array.isArray(v) || v.length !== 4) fail(`${where} must be [x, y, width, height].`);
+  checkNum(v[0], `${where}[0]`, -L.maxCoordinate, L.maxCoordinate);
+  checkNum(v[1], `${where}[1]`, -L.maxCoordinate, L.maxCoordinate);
+  checkNum(v[2], `${where}[2]`, 0, L.maxCoordinate);
+  checkNum(v[3], `${where}[3]`, 0, L.maxCoordinate);
+}
+
+const checkNullableText = (v, where) => {
+  if (v !== null) checkText(v, where, CHANGES_LIMITS.maxString);
+};
+
+function checkChange(ch, at) {
+  const M = CHANGES_LIMITS;
+  checkKeys(ch, at, ['kind', 'selector', 'tag', 'props', 'props_more', 'text', 'box', 'move', 'cause', 'hint']);
+  if (!CHANGE_KINDS.includes(ch.kind)) fail(`${at}.kind must be one of ${CHANGE_KINDS.join(', ')}.`);
+  if (ch.selector === null || ch.tag === null) {
+    // Only an unexplained region with no element in it has no selector.
+    if (ch.kind !== 'unexplained' || ch.selector !== null || ch.tag !== null) fail(`${at}: only an unexplained entry may have no selector and tag.`);
+  } else {
+    checkText(ch.selector, `${at}.selector`, M.maxString, { allowEmpty: false });
+    if (typeof ch.tag !== 'string' || !TAG_NAME.test(ch.tag)) fail(`${at}.tag is not an element name.`);
+  }
+  if (!Array.isArray(ch.props) || ch.props.length > M.maxProps) fail(`${at}.props must be an array of at most ${M.maxProps} entries.`);
+  ch.props.forEach((p, j) => {
+    checkKeys(p, `${at}.props[${j}]`, ['name', 'from', 'to']);
+    if (typeof p.name !== 'string' || !PROP_NAME.test(p.name)) fail(`${at}.props[${j}].name is not a CSS property name.`);
+    checkText(p.from, `${at}.props[${j}].from`, M.maxString);
+    checkText(p.to, `${at}.props[${j}].to`, M.maxString);
+  });
+  if ((ch.kind === 'style') !== (ch.props.length > 0)) fail(`${at}: props are listed exactly for a style entry.`);
+  checkInt(ch.props_more, `${at}.props_more`, 0, M.maxCount);
+  if (ch.text !== null) {
+    checkKeys(ch.text, `${at}.text`, ['from', 'to']);
+    checkNullableText(ch.text.from, `${at}.text.from`);
+    checkNullableText(ch.text.to, `${at}.text.to`);
+  }
+  if (ch.box !== null) {
+    checkKeys(ch.box, `${at}.box`, ['from', 'to']);
+    if (ch.box.from === null && ch.box.to === null) fail(`${at}.box needs from or to.`);
+    if (ch.box.from !== null) checkBox(ch.box.from, `${at}.box.from`);
+    if (ch.box.to !== null) checkBox(ch.box.to, `${at}.box.to`);
+  }
+  if (ch.move !== null) {
+    checkKeys(ch.move, `${at}.move`, ['dx', 'dy']);
+    checkNum(ch.move.dx, `${at}.move.dx`, -2 * STYLES_LIMITS.maxCoordinate, 2 * STYLES_LIMITS.maxCoordinate);
+    checkNum(ch.move.dy, `${at}.move.dy`, -2 * STYLES_LIMITS.maxCoordinate, 2 * STYLES_LIMITS.maxCoordinate);
+  }
+  if (ch.cause !== null) {
+    if (!isPlainObject(ch.cause)) fail(`${at}.cause must be an object or null.`);
+    if (Object.hasOwn(ch.cause, 'kind')) {
+      checkKeys(ch.cause, `${at}.cause`, ['selector', 'kind']);
+      if (!CAUSE_KINDS.includes(ch.cause.kind)) fail(`${at}.cause.kind must be one of ${CAUSE_KINDS.join(', ')}.`);
+    } else {
+      checkKeys(ch.cause, `${at}.cause`, ['selector', 'prop', 'from', 'to']);
+      if (typeof ch.cause.prop !== 'string' || !PROP_NAME.test(ch.cause.prop)) fail(`${at}.cause.prop is not a CSS property name.`);
+      checkText(ch.cause.from, `${at}.cause.from`, M.maxString);
+      checkText(ch.cause.to, `${at}.cause.to`, M.maxString);
+    }
+    checkText(ch.cause.selector, `${at}.cause.selector`, M.maxString, { allowEmpty: false });
+    if (ch.move === null) fail(`${at}: a cause explains a move, so move must be set.`);
+  }
+  if (ch.kind === 'unexplained') {
+    if (!CHANGE_HINTS.includes(ch.hint)) fail(`${at}.hint must be one of ${CHANGE_HINTS.join(', ')}.`);
+  } else if (ch.hint !== null) {
+    fail(`${at}.hint is only set on unexplained entries.`);
+  }
+}
+
+/**
+ * Validates a parsed visual-ci-changes v1 document, strictly: every key must be known
+ * (unlike the styles sidecar, nothing optional exists yet), every string short and free
+ * of unsafe characters (the same rule as the sidecars it is made from), every count and
+ * list within CHANGES_LIMITS. Not checked here: the 256 KB size of the file (its
+ * writer fits it, a reader checks the file size before parsing).
+ *
+ * {
+ *   schema: 'visual-ci-changes', version: 1,
+ *   status: 'explained' | 'partial' | 'unexplained' | 'unavailable',
+ *   unavailable_reason: null | 'no-baseline-styles' | 'no-current-styles' |
+ *                       'baseline-styles-mismatch' | 'explain-disabled',
+ *   image: { width, height, baseline_height, current_height },
+ *   page_height_change: null | { from, to },
+ *   regions: [{ id, box: [x, y, w, h], pixels, more, changes: [{
+ *     kind: 'style' | 'text' | 'resized' | 'moved' | 'added' | 'removed' | 'unexplained',
+ *     selector, tag,                     null only for an unexplained region without elements
+ *     props: [{ name, from, to }],       style only; props_more: how many more differ
+ *     text: null | { from, to },         from/to null: no text on that side
+ *     box: null | { from, to },          [x, y, w, h]; from null when added, to null when removed
+ *     move: null | { dx, dy },
+ *     cause: null | { selector, prop, from, to } | { selector, kind: 'text' | 'added' },
+ *     hint: null | 'image' | 'canvas' | 'font-or-rendering'   unexplained only
+ *   }] }],
+ *   regions_truncated, styles_truncated
+ * }
+ *
+ * @param {unknown} doc
+ * @returns {object} The same object
+ * @throws {SchemaError}
+ */
+export function validateChanges(doc) {
+  const M = CHANGES_LIMITS;
+  const L = STYLES_LIMITS;
+  checkKeys(doc, 'the changes document', ['schema', 'version', 'status', 'unavailable_reason', 'image', 'page_height_change', 'regions', 'regions_truncated', 'styles_truncated']);
+  if (doc.schema !== CHANGES_SCHEMA) fail(`schema must be "${CHANGES_SCHEMA}".`);
+  if (doc.version !== CHANGES_VERSION) fail(`unsupported version (this visual-ci understands version ${CHANGES_VERSION}).`);
+  if (!CHANGE_STATUSES.includes(doc.status)) fail(`status must be one of ${CHANGE_STATUSES.join(', ')}.`);
+  if (doc.status === 'unavailable') {
+    if (!CHANGE_REASONS.includes(doc.unavailable_reason)) fail(`unavailable_reason must be one of ${CHANGE_REASONS.join(', ')}.`);
+  } else if (doc.unavailable_reason !== null) {
+    fail('unavailable_reason must be null unless the status is unavailable.');
+  }
+  checkKeys(doc.image, 'image', ['width', 'height', 'baseline_height', 'current_height']);
+  for (const key of ['width', 'height', 'baseline_height', 'current_height']) checkInt(doc.image[key], `image.${key}`, 0, L.maxDocumentSize);
+  if (doc.page_height_change !== null) {
+    checkKeys(doc.page_height_change, 'page_height_change', ['from', 'to']);
+    checkInt(doc.page_height_change.from, 'page_height_change.from', 0, L.maxDocumentSize);
+    checkInt(doc.page_height_change.to, 'page_height_change.to', 0, L.maxDocumentSize);
+  }
+  if (!Array.isArray(doc.regions) || doc.regions.length > M.maxRegions) fail(`regions must be an array of at most ${M.maxRegions} entries.`);
+  const ids = new Set();
+  doc.regions.forEach((region, i) => {
+    const at = `regions[${i}]`;
+    checkKeys(region, at, ['id', 'box', 'pixels', 'more', 'changes']);
+    checkInt(region.id, `${at}.id`, 1, M.maxRegions);
+    if (ids.has(region.id)) fail(`${at}.id is used twice.`);
+    ids.add(region.id);
+    checkBox(region.box, `${at}.box`);
+    checkInt(region.pixels, `${at}.pixels`, 0, Number.MAX_SAFE_INTEGER);
+    checkInt(region.more, `${at}.more`, 0, M.maxCount);
+    if (!Array.isArray(region.changes) || region.changes.length > M.maxChangesPerRegion) {
+      fail(`${at}.changes must be an array of at most ${M.maxChangesPerRegion} entries.`);
+    }
+    if (doc.status === 'unavailable' && region.changes.length > 0) fail(`${at}.changes must be empty when the status is unavailable.`);
+    region.changes.forEach((ch, j) => checkChange(ch, `${at}.changes[${j}]`));
+  });
+  if (typeof doc.regions_truncated !== 'boolean') fail('regions_truncated must be true or false.');
+  if (typeof doc.styles_truncated !== 'boolean') fail('styles_truncated must be true or false.');
+  return doc;
+}
