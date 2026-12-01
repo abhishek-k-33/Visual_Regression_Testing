@@ -26,12 +26,36 @@ export function getRouteSlug(route) {// converts a web address into a safe legal
  * @returns {string} Filename (e.g. "index-desktop.png")
  */
 export function getSnapshotFilename(route, viewportName) {
-  const slug = getRouteSlug(route); // saves the slug of the address to slug variable 
-  return `${slug}-${viewportName}.png`; // combines the slug the viewport name and the .png extension to form a clean organized filename
+  return snapshotFiles(route, viewportName).png;
 }
 
 /**
- * Throws if two route/viewport pairs would write the same screenshot or diff file
+ * Every file one route/viewport pair can produce, all sharing one base name:
+ *   png      index-desktop.png           the screenshot (and its baseline)
+ *   diff     index-desktop-diff.png      the diff image
+ *   styles   index-desktop.styles.json   computed-style sidecar (see src/cli/styles/)
+ *   changes  index-desktop.changes.json  "what changed" result (later milestones)
+ *
+ * Route slugs keep only [A-Za-z0-9_-] (getRouteSlug) and viewport names are limited to
+ * the same characters (validateConfig), so a base name never contains ".": a sidecar
+ * name can never equal another pair's screenshot or diff name.
+ *
+ * @param {string} route
+ * @param {string} viewportName
+ * @returns {{ png: string, diff: string, styles: string, changes: string }}
+ */
+export function snapshotFiles(route, viewportName) {
+  const base = `${getRouteSlug(route)}-${viewportName}`; // e.g. "index-desktop"
+  return {
+    png: `${base}.png`,
+    diff: `${base}-diff.png`,
+    styles: `${base}.styles.json`,
+    changes: `${base}.changes.json`
+  };
+}
+
+/**
+ * Throws if two route/viewport pairs would write the same screenshot, diff or sidecar file
  * (e.g. "/a-b" @ "c" and "/a" @ "b-c" are both a-b-c.png, and a viewport named
  * "m-diff" collides with the diff image of viewport "m"). Such runs silently
  * overwrite each other's images.
@@ -44,8 +68,7 @@ export function assertUniqueSnapshotFiles(routes, viewports) {
   for (const route of routes) {
     for (const viewport of viewports) {
       const owner = `route "${route}" @ viewport "${viewport.name}"`;
-      const file = getSnapshotFilename(route, viewport.name);
-      for (const name of [file, file.replace(/\.png$/, '-diff.png')]) {
+      for (const name of Object.values(snapshotFiles(route, viewport.name))) {
         const existing = owners.get(name);
         if (existing) {
           throw new Error(

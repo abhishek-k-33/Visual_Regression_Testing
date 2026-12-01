@@ -3,6 +3,7 @@ import path from 'node:path';//helper function that glues folder names together 
 import { assertUniqueSnapshotFiles } from './naming.js';
 import { CliError } from './errors.js';
 import { toDisplayPath } from './display.js';
+import { STYLES_LIMITS } from '../shared/schemas.js';
 
 /**
  * Validates and normalizes visual regression test configuration.
@@ -127,14 +128,57 @@ export function validateConfig(config) {// when we use the export function that 
   // 6. Optional storageDir
   const storageDir = validateStorageDir(config.storageDir);
 
+  // 7. Optional explain (computed-style sidecars for "what changed")
+  const explain = validateExplain(config.explain);
+
   return {
     baseUrl: normalizedBaseUrl,
     routes: normalizedRoutes,
     viewports: normalizedViewports,
     maskSelectors: normalizedMaskSelectors,
     threshold: normalizedThreshold,
-    storageDir
+    storageDir,
+    explain
   };
+}
+
+/** Defaults of the optional "explain" config object. */
+export const EXPLAIN_DEFAULTS = Object.freeze({ enabled: true, maxElements: 2000 });
+
+/**
+ * Validates the optional "explain" object: whether to record a computed-style sidecar
+ * (<name>.styles.json) next to every screenshot, and for at most how many elements.
+ * Unknown keys are refused, so a typo (e.g. "enable": false) can't silently keep
+ * collection on.
+ *
+ * @param {unknown} value
+ * @returns {{ enabled: boolean, maxElements: number }}
+ */
+export function validateExplain(value) {
+  if (value === undefined) return { ...EXPLAIN_DEFAULTS };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Invalid configuration: "explain" must be an object, e.g. { "enabled": true, "maxElements": 2000 }.');
+  }
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(EXPLAIN_DEFAULTS, key)) {
+      throw new Error(`Invalid configuration: unknown key "explain.${key}" (allowed: ${Object.keys(EXPLAIN_DEFAULTS).join(', ')}).`);
+    }
+  }
+  const explain = { ...EXPLAIN_DEFAULTS };
+  if (value.enabled !== undefined) {
+    if (typeof value.enabled !== 'boolean') {
+      throw new Error(`Invalid configuration: "explain.enabled" must be true or false. Received: ${JSON.stringify(value.enabled)}`);
+    }
+    explain.enabled = value.enabled;
+  }
+  if (value.maxElements !== undefined) {
+    const max = STYLES_LIMITS.maxElements;
+    if (!Number.isSafeInteger(value.maxElements) || value.maxElements < 1 || value.maxElements > max) {
+      throw new Error(`Invalid configuration: "explain.maxElements" must be an integer from 1 to ${max}. Received: ${JSON.stringify(value.maxElements)}`);
+    }
+    explain.maxElements = value.maxElements;
+  }
+  return explain;
 }
 
 /**
