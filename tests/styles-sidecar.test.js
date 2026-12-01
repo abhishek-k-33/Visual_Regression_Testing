@@ -329,7 +329,7 @@ describe('git settings for sidecars', () => {
     expect(out).toContain('linguist-generated: set');
   });
 
-  it('ignores the demo\'s sidecars and approval temp files in storage/baselines, like their PNGs', () => {
+  it('ignores the demo\'s sidecars and the .vrt-<hex> temp and backup files in storage/baselines', () => {
     const ignored = (file) => {
       try {
         git('check-ignore', '-q', file);
@@ -339,7 +339,9 @@ describe('git settings for sidecars', () => {
       }
     };
     expect(ignored('storage/baselines/__vrt_demo-desktop.styles.json')).toBe(true);
-    expect(ignored('storage/baselines/.index-desktop.styles.json.0123abcd.tmp')).toBe(true);
+    // Temp and backup files of writes and approvals: .vrt-<hex>.tmp / .vrt-<hex>.bak
+    expect(ignored('storage/baselines/.vrt-0123456789ab.tmp')).toBe(true);
+    expect(ignored('storage/baselines/.vrt-0123456789ab.bak')).toBe(true);
     expect(ignored('storage/baselines/index-desktop.styles.json')).toBe(false); // committed with its baseline
   });
 });
