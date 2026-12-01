@@ -184,7 +184,7 @@ Visual Regression Testing Project/
     ├── db.test.js                 # SQLite queries and path jail tests
     ├── manifest.test.js           # run.json written by the CLI for every test run
     ├── import.test.js             # visual-ci import: real CI run, malicious zips, manifest validation, approval, CLI
-    ├── upload-import.test.js      # POST /api/imports: CSRF, 413/415/503/507, aborts, sanitised errors, responsiveness
+    ├── upload-import.test.js      # POST /api/imports: CSRF, 413/415/503/507, closing without a reset, aborts, sanitised errors, responsiveness
     ├── import-ui.test.js          # Chromium: import by file picker and drag-and-drop, progress, errors, axe, static mode
     ├── docker.test.js             # Docker image tag matches the pinned Playwright version
     ├── action.test.js             # action.yml + workflows: structure, no expressions in scripts, steps run by their real if:, fake docker, end to end
@@ -623,7 +623,7 @@ An unknown run id returns the error page with status `404`. For every route and 
 | `GET /api/runs/:id` | One run and its snapshots |
 | `POST /api/snapshots/:id/approve` | Promotes one screenshot to the baseline (`409` if the baseline changed since the run) |
 | `POST /api/snapshots/:id/reject` | Marks one snapshot rejected |
-| `POST /api/imports` | Imports a CI artifact: the raw zip as the body (`Content-Type: application/zip`, `application/x-zip-compressed` or `application/octet-stream`, no multipart). `201 { success, runs: [{ id, url, status, snapshots, renamedFrom?, alreadyImported? }] }`, or `200` when every run was already imported; errors `{ success: false, error }` with `400`/`422` (unreadable or invalid artifact), `413` (over the upload limit or an archive limit), `415` (wrong content type), `503` + `Retry-After` (another import is running), `507` (low disk space), `500` (server-side failure; generic message, details in the log). Example: `curl -X POST -H 'X-Requested-With: cli' -H 'Content-Type: application/zip' --data-binary @visual-regression-diffs.zip http://localhost:4000/api/imports` |
+| `POST /api/imports` | Imports a CI artifact: the raw zip as the body (`Content-Type: application/zip`, `application/x-zip-compressed` or `application/octet-stream`, no multipart). `201 { success, runs: [{ id, url, status, snapshots, renamedFrom?, alreadyImported? }] }`, or `200` when every run was already imported; errors `{ success: false, error }` with `400`/`422` (unreadable or invalid artifact), `413` (over the upload limit or an archive limit), `415` (wrong content type), `503` + `Retry-After` (another import is running), `507` (low disk space), `500` (server-side failure; generic message, details in the log). An error sent before the whole body has arrived comes with `Connection: close`; the server then reads and drops the rest of the body (at most 4 MB more on the wire, for at most 5 s and never longer than the idle timeout) before closing, so a client still uploading can read the error instead of getting a connection reset. Example: `curl -X POST -H 'X-Requested-With: cli' -H 'Content-Type: application/zip' --data-binary @visual-regression-diffs.zip http://localhost:4000/api/imports` |
 | `POST /api/runs/:id/approve-all` | Approves every pending snapshot of the run, all or nothing: `200 { success, approved: [ids], runStatus, snapshots }` (`approved: []` when nothing is pending), `409 { success: false, error, conflicts: [{ id, route, viewport }] }`, `404` for an unknown run |
 
 Each snapshot card links to the **History** of its route and viewport (see below), and has an `id="snapshot-<id>"` anchor that the history page links to.
@@ -922,7 +922,7 @@ The concurrency group `release` runs one release at a time and never cancels one
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 1363 Vitest unit, integration & browser tests
+# Run all 1372 Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -970,7 +970,7 @@ node tests/verify-phase-5.js
  ✓ tests/sync-readme-version.test.js (7 tests)
  ✓ tests/manifest.test.js (20 tests)
  ✓ tests/import.test.js (104 tests)
- ✓ tests/upload-import.test.js (24 tests)
+ ✓ tests/upload-import.test.js (33 tests)
  ✓ tests/import-ui.test.js (11 tests)
  ✓ tests/per-run-baselines.test.js (11 tests)
  ✓ tests/approve-all.test.js (21 tests)
@@ -996,7 +996,7 @@ node tests/verify-phase-5.js
  ✓ tests/keyboard-ui.test.js (20 tests)
 
  Test Files  51 passed (51)
-      Tests  1363 passed (1363)
+      Tests  1372 passed (1372)
 ```
 
 ---
