@@ -93,14 +93,17 @@ describe('run.json manifest builder', () => {
         baseline_snapshot: 'baselines/index-desktop.png', baseline: 'index-desktop.png',
         baseline_sha256: sha('BASELINE'),
         // Optional since 1.1.0: null without styles sidecars (see the "styles" test below)
-        styles: null, styles_sha256: null, baseline_styles: null, baseline_styles_sha256: null
+        styles: null, styles_sha256: null, baseline_styles: null, baseline_styles_sha256: null,
+        // ...and without a "what changed" file (see tests/explain-wiring.test.js)
+        changes: null, changes_sha256: null
       },
       {
         route: '/new', viewport: 'mobile', viewport_size: { width: 375, height: 812 }, status: 'MISSING_BASELINE',
         mismatch_percentage: 0, mismatched_pixels: 0, total_pixels: 0,
         current: 'new-mobile.png', current_sha256: sha('NEW'), diff: null, diff_sha256: null,
         baseline_snapshot: null, baseline: 'new-mobile.png', baseline_sha256: 'none',
-        styles: null, styles_sha256: null, baseline_styles: null, baseline_styles_sha256: null
+        styles: null, styles_sha256: null, baseline_styles: null, baseline_styles_sha256: null,
+        changes: null, changes_sha256: null
       }
     ]);
   });

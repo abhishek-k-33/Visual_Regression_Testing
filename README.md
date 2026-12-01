@@ -102,6 +102,12 @@ Visual Regression Testing Project/
 │   │   │   ├── properties.js      # The computed CSS properties recorded per element
 │   │   │   ├── collect.js         # Self-contained in-page collector (visible, unmasked elements; selectors; text)
 │   │   │   └── sidecar.js         # visual-ci-styles v1: build, size cap, write, validated read, promote with a baseline
+│   │   ├── explain/               # "What changed" (1.1.0): <name>.changes.json for every DIFF snapshot
+│   │   │   ├── regions.js         # Changed regions of the diff image (exact-red mask, 8 px cells, merge, top 20)
+│   │   │   ├── match.js           # Pairs baseline and current elements (selector, tag + text, nearest box)
+│   │   │   ├── explain.js         # Classifies each region's elements, finds move causes, caps and fits the document
+│   │   │   ├── format.js          # Headline (--json), terminal lines (sanitised)
+│   │   │   └── snapshot.js        # Loads and checks both sidecars, runs it all, writes atomically, never throws
 │   │   ├── config.js              # Config loader with comment-stripping parser
 │   │   └── reporter.js            # Markdown report generator & GITHUB_STEP_SUMMARY
 │   ├── ci/
@@ -109,7 +115,7 @@ Visual Regression Testing Project/
 │   │   └── prComment.js           # The action's pull request comment: render the result, update the bot's sticky comment
 │   ├── shared/
 │   │   ├── text.js                # No-dependency text helpers (sanitizeForDisplay, mdCode) for the CLI, the server and the action
-│   │   ├── schemas.js             # validateStyles(): strict checks for styles sidecars, used by every reader
+│   │   ├── schemas.js             # validateStyles() / validateChanges(): strict checks for sidecars and changes.json
 │   │   └── packageSpec.js         # Printed npx commands pin the npm package: `visual-regression-ci@<version>`
 │   └── server/                    # Web review dashboard & REST API
 │       ├── app.js                 # Express server configuration; startServer({ port, host })
@@ -174,6 +180,9 @@ Visual Regression Testing Project/
     ├── styles-sidecar.test.js     # snapshotFiles, explain config, validateStyles, sidecar size cap/read/promote, git settings
     ├── styles-capture.test.js     # Chromium: what the collector records and skips, masks, byte-identical PNG, time budget
     ├── styles-baselines.test.js   # Sidecars follow new baselines, per-run copies and --update-baselines; run.json fields
+    ├── explain.test.js            # What changed, pure: regions, matching, every classification, causes, caps, validateChanges, format, 300 ms budget
+    ├── explain-wiring.test.js     # compareSnapshot writes changes.json: which sidecars, unavailable reasons, failures, stale files, run.json
+    ├── explain-demo.test.js       # Chromium: the demo's regressed page is explained (h1 colour, button background, move cause), --json -
     ├── import-compat.test.js      # A 1.1.0 run (fixtures/run-1.1.0) still imports with the vendored 1.0.0 importer (fixtures/importer-1.0.0)
     ├── import-entries.test.js     # Import limits: staged files vs all entries; a 500-snapshot artifact with sidecars
     ├── styles-hardening.test.js   # Chromium: hostile pages, fixed boxes vs PNG pixels, shadow/partial masks, URL reduction, form text, clamping, size budget
@@ -213,6 +222,7 @@ Visual Regression Testing Project/
     ├── helpers/zip.js             # Tiny zip writer for tests (builds malicious archives on the fly)
     ├── helpers/gha-expr.js        # Evaluates the GitHub Actions expressions (if:, env:) the action uses, for step-by-step tests
     ├── helpers/fake-run.js        # Writes a valid CI run folder (images + run.json) without a browser
+    ├── helpers/explain-fixtures.js # Synthetic styles sidecars, diff masks and diff images for the explain tests
     ├── verify-phase-1.js          # Phase 1 deliverable verification script
     ├── verify-phase-2.js          # Phase 2 deliverable verification script
     ├── verify-phase-3.js          # Phase 3 deliverable verification script
@@ -316,7 +326,7 @@ Configure your target URL, routes, viewports, and masking rules in `visual.confi
 | `viewports` | `object[]` | Desktop & Mobile | Viewport dimensions (`name`, `width`, `height`). |
 | `maskSelectors` | `string[]` | `[]` | Selectors whose elements are painted over with solid black boxes (`#000000`) in the screenshot, using Playwright's screenshot `mask`. CSS selectors work (Playwright selector syntax is also accepted); pseudo-elements such as `::after` are not supported, and an invalid entry fails the capture with an error naming it. |
 | `threshold` | `number` | `0.01` | Maximum allowable pixel mismatch ratio (0.01 = 1.0%). |
-| `explain` | `object` or `boolean` | `{ "enabled": true, "maxElements": 2000, "timeoutMs": 5000 }` | **Since 1.1.0.** Records the computed styles of each page next to its screenshot, for the coming "what changed" panel (see [What changed: styles sidecars](#9-what-changed-styles-sidecars-in-progress)). `enabled: false` (or just `"explain": false`) writes no sidecars; `maxElements` (1 to 10000) caps how many elements one sidecar keeps; `timeoutMs` (100 to 60000) is how long collecting one page may take before it is skipped with a warning (the screenshot is still taken). A misspelt `enabled` (`enable`, `disabled`, `Enabled`...) is an error, and so is any unknown key when `enabled` is not given; other unknown keys are ignored with a warning. |
+| `explain` | `object` or `boolean` | `{ "enabled": true, "maxElements": 2000, "timeoutMs": 5000 }` | **Since 1.1.0.** Records the computed styles of each page next to its screenshot and says what changed for every failing snapshot (see [What changed](#9-what-changed)). `enabled: false` (or just `"explain": false`) writes no sidecars, and a failing snapshot's `changes.json` then only lists the changed regions; `maxElements` (1 to 10000) caps how many elements one sidecar keeps; `timeoutMs` (100 to 60000) is how long collecting one page may take before it is skipped with a warning (the screenshot is still taken), and also how long explaining one failing snapshot may take. A misspelt `enabled` (`enable`, `disabled`, `Enabled`...) is an error, and so is any unknown key when `enabled` is not given; other unknown keys are ignored with a warning. |
 | `storageDir` | `string` | `"./storage"` | Directory (inside the project) for baselines, runs and the SQLite DB. The CLI and the dashboard both use it; the dashboard reads it from `./visual.config.json`. `docker-compose.yml` mounts `./storage`, so update the volumes if you change it, and add `<storageDir>/runs/` to `.gitignore` (databases are already ignored). |
 
 ### Environment Variables
@@ -412,7 +422,13 @@ Schema `visual-ci-result`, version `1`. Future versions only add fields; existin
       "current": "storage/runs/run_1764000000000/index-desktop.png",
       "baseline": "storage/baselines/index-desktop.png",
       "baseline_snapshot": "storage/runs/run_1764000000000/baselines/index-desktop.png",
-      "diff": "storage/runs/run_1764000000000/index-desktop-diff.png"
+      "diff": "storage/runs/run_1764000000000/index-desktop-diff.png",
+      "explanation": {
+        "status": "explained",
+        "unavailable_reason": null,
+        "regions": 5,
+        "headline": "h1: color; p: margin-bottom; a.btn: background-color, margin-left, padding +1; div.card: size"
+      }
     }
   ]
 }
@@ -427,6 +443,7 @@ Schema `visual-ci-result`, version `1`. Future versions only add fields; existin
 - `baseline` is the **shared** baseline file in `baselines/` (for `MISSING_BASELINE`, where it is expected; the file does not exist). Approvals change it later, so it can differ from what this run compared against.
 - `baseline_snapshot` is the **run's own copy** of the baseline it was compared against, inside the run folder, so it travels with the CI artifact (`storage/runs/`): use it to show "before" for a run, e.g. in a PR comment. For a new baseline it is the run's screenshot; `null` when there was no baseline.
 - `diff` is `null` when no comparison was made.
+- `explanation` (**since 1.1.0**) is `null` except for a `DIFF` snapshot, where it summarises its [what changed](#9-what-changed) file: `status` (`explained`, `partial`, `unexplained` or `unavailable`), `unavailable_reason` (`null`, or why: `no-baseline-styles`, `no-current-styles`, `baseline-styles-mismatch`, `explain-disabled`), `regions` (how many changed regions are listed) and `headline`, a one-line summary of at most 120 characters (`null` when there is nothing to tell), with control and invisible characters escaped. It is also `null` for a `DIFF` when explaining failed (a warning is printed). It quotes the page (selectors, CSS values), so escape it before putting it into Markdown or HTML.
 - `counts`: `passed` = `MATCH`, `changed` = `DIFF`, `missing_baseline`, `new_baseline`, and `total`.
 - **Paths** are relative to the working directory and use `/`, so they mean the same inside the Docker runner (workspace `/app`) and on the host checkout that mounts `storage/`. A path outside the working directory (e.g. `VISUAL_STORAGE_DIR=/tmp/vrt`) is given absolute.
 
@@ -578,9 +595,98 @@ visual-ci init [options]
 - **Baselines.** The workflow's check fails until baselines are committed. Create them with the same Docker image CI uses, or fonts and anti-aliasing differ: run the workflow once with `update-baselines: true` and `upload-artifact: always` and commit the PNGs from the artifact, or render them locally in the image (see [Baselines in your repo](#baselines-in-your-repo)). `visual-ci test --update-baselines` on your machine gives you baselines for local checks.
 - **`.gitignore`.** It prints the lines to add (`storage/runs/`, `storage/*.sqlite*`, `storage/.upload-*`, and the approval temp files in `storage/baselines/`), but never changes `.gitignore` itself.
 
-### 9. What changed: styles sidecars (in progress)
+### 9. What changed
 
-**Since 1.1.0, feature in progress.** A failing snapshot will soon say *what* changed ("the heading's colour went from blue to red", "the card moved 12px down"), not only *where* pixels differ. 1.1.0 collects the data; the dashboard panel that shows it comes in a later release.
+**Since 1.1.0.** A failing snapshot says *what* changed, not only *where* pixels differ: "the heading's `color` went from `rgb(56, 189, 248)` to `rgb(244, 63, 94)`", "the button moved 8px down because the paragraph's `margin-bottom` went from `32px` to `48px`". It is built from two things visual-ci records: the diff image, and a *styles sidecar* (the computed CSS of every visible element) next to each screenshot and baseline. The dashboard panel that shows it comes in a later release; today it is in `changes.json`, the `--json` result, the terminal, the step summary and the pull request comment.
+
+```text
+    [FAIL] / @ desktop (1.98% mismatch > 1% threshold)
+           h1: color rgb(56, 189, 248) -> rgb(244, 63, 94); moved 0,-8px (after div.card height 284.63px -> 300.63px)
+           p: margin-bottom 32px -> 48px; moved 0,-8px (after div.card height 284.63px -> 300.63px)
+           a.btn: background-color rgb(41, 151, 255) -> rgb(139, 92, 246), margin-left 0px -> 60px, +3 more; moved +14,+8px (after p margin-bottom 32px -> 48px)
+```
+
+#### Explanations (`<name>.changes.json`)
+
+- **When.** For every `DIFF` snapshot, `visual-ci test` writes `runs/<id>/<name>.changes.json` next to the screenshot (e.g. `index-desktop.changes.json`), schema `visual-ci-changes` version `1`. Other statuses get none (and an older one left by a run with the same id is removed). `run.json` lists it in the optional `changes` and `changes_sha256` fields (`null` otherwise; still `version: 1`), the `--json` result summarises it in `snapshots[].explanation`, the terminal prints up to 3 lines under the `[FAIL]` line (on stderr with `--json -`), and `summary.md` (the step summary) and the pull request comment get a **What changed** column with the headline.
+- **How.**
+  1. *Regions:* the diff image's changed pixels (exactly the red ones; yellow anti-aliasing is ignored) are grouped on an 8px grid, groups closer than 24px are merged, and the 20 largest are kept (`regions_truncated` says when there were more). When the page height changed, the padded strip at the bottom is not a region: it is reported once as `page_height_change`.
+  2. *Matching:* elements of the baseline and current pages are paired by selector (in order among duplicates; an element inserted earlier that shifts `:nth-of-type` is caught by its text), then by tag and text, then by the nearest box of the same tag (within 150px).
+  3. *Classification:* every element whose box (before or after) touches a region is compared. `style`: computed properties that differ (only properties both sidecars recorded; an `<img>` file name counts as the pseudo-property `src`; a border colour is ignored when there is no border), `text`, `resized`, `moved` (same size, `dx`/`dy`), `added`, `removed`. Consequences are dropped: what only moved with its parent, a container that only grew because something inside it changed, inherited properties an ancestor changed the same way, and anything inside an added or removed element.
+  4. *Causes:* for a moved element, the first level where it moved relative to its parent is checked for an earlier sibling (or the element itself, or the parent's padding or border) whose height, margin, padding, border or text changed by the same amount (±1px), an added sibling of that height, or a centred container that grew by twice the move. The cause is `{ selector, prop, from, to }` or `{ selector, kind: "text" | "added" }`.
+  5. *Unexplained:* a region where no style changed gets `unexplained` entries with a `hint`: `image` (an `<img>`, `<svg>` or `<video>` with the same file name, or an unchanged `url()` background: the image content changed), `canvas`, or `font-or-rendering`.
+- **Status.** `explained`: every region has at least one entry that is not `unexplained`. `partial`: some do (also: only the page height changed). `unexplained`: none do. `unavailable` (with `unavailable_reason`): `no-baseline-styles` (the baseline has no sidecar, e.g. it was captured before 1.1.0), `baseline-styles-mismatch` (its sidecar is invalid or describes another PNG), `no-current-styles` (the screenshot has none: collection failed or timed out), `explain-disabled`. An unavailable document still lists the regions, with no entries.
+- **Limits.** 20 regions, 10 entries per region (style and text first, then added, removed, resized, moved, unexplained; smaller elements first; the rest is counted in `more`), 15 properties per entry (the rest in `props_more`), 200 characters per string, 256 KB per file (when it would be larger, entries keep 5 properties, then entries and finally regions are dropped). With a truncated sidecar (`styles_truncated: true`), elements that may simply not have been recorded are never reported as added or removed, and a dropped text is not a text change. Shadow DOM, iframe contents and pseudo-elements are not seen (see the sidecar limits below), so their changes are `unexplained`.
+- **Never changes the result.** Explaining runs after the comparison and cannot turn a pass into a failure or the reverse. If it fails (a bug, an unwritable file, or `explain.timeoutMs` passing; 2000 elements and 20 regions take well under 300 ms), visual-ci prints a warning, writes no `changes.json` and reports `explanation: null`.
+- **Privacy.** `changes.json` contains nothing that is not already in the two sidecars (selectors, computed values, up to 80 characters of text, image file names). With `"explain": false` there are no sidecars, and `changes.json` only lists the changed regions (boxes and pixel counts), with status `unavailable` / `explain-disabled`.
+- **Untrusted input.** Sidecars travel in CI artifacts and in the repository, so both are read with the same checks as everywhere else (regular file, size, schema, the PNG hash), and the result is checked with a strict validator (`validateChanges` in `src/shared/schemas.js`: unknown keys, control and invisible characters, lengths and counts are refused) before it is written atomically. Terminal lines escape control characters, and the Markdown tables show the headline as a code span.
+
+Example (from the demo's regressed page; 2 of its 5 regions):
+
+```json
+{
+  "schema": "visual-ci-changes",
+  "version": 1,
+  "status": "explained",
+  "unavailable_reason": null,
+  "image": { "width": 1280, "height": 800, "baseline_height": 800, "current_height": 800 },
+  "page_height_change": null,
+  "regions": [
+    {
+      "id": 2,
+      "box": [420, 285, 439, 31],
+      "pixels": 3928,
+      "more": 0,
+      "changes": [
+        {
+          "kind": "style",
+          "selector": "body > div.card > h1",
+          "tag": "h1",
+          "props": [{ "name": "color", "from": "rgb(56, 189, 248)", "to": "rgb(244, 63, 94)" }],
+          "props_more": 0,
+          "text": null,
+          "box": { "from": [340, 286.69, 600, 37], "to": [340, 278.69, 600, 37] },
+          "move": { "dx": 0, "dy": -8 },
+          "cause": { "selector": "body > div.card", "prop": "height", "from": "284.63px", "to": "300.63px" },
+          "hint": null
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "box": [536, 428, 254, 53],
+      "pixels": 11555,
+      "more": 0,
+      "changes": [
+        {
+          "kind": "style",
+          "selector": "body > div.card > a.btn",
+          "tag": "a",
+          "props": [
+            { "name": "background-color", "from": "rgb(41, 151, 255)", "to": "rgb(139, 92, 246)" },
+            { "name": "margin-left", "from": "0px", "to": "60px" },
+            { "name": "padding-right", "from": "28px", "to": "44px" },
+            { "name": "padding-left", "from": "28px", "to": "44px" },
+            { "name": "border-radius", "from": "8px", "to": "20px" }
+          ],
+          "props_more": 0,
+          "text": null,
+          "box": { "from": [536.16, 428.31, 207.67, 45], "to": [550.16, 436.31, 239.67, 45] },
+          "move": { "dx": 14, "dy": 8 },
+          "cause": { "selector": "body > div.card > p", "prop": "margin-bottom", "from": "32px", "to": "48px" },
+          "hint": null
+        }
+      ]
+    }
+  ],
+  "regions_truncated": false,
+  "styles_truncated": false
+}
+```
+
+Every entry has the same keys: `kind`, `selector` and `tag` (`null` only for an unexplained region with no recorded element), `props`, `props_more`, `text` (`{ from, to }`, either `null` when there is no text on that side), `box` (`{ from, to }` as `[x, y, width, height]` page pixels; `from` is `null` when added, `to` when removed), `move` (`{ dx, dy }`), `cause` and `hint` (unexplained entries only).
+
+#### Styles sidecars (`<name>.styles.json`)
 
 - **What is written.** Next to every screenshot, `visual-ci test` and `capture` write `<name>.styles.json` (e.g. `index-desktop.styles.json` next to `index-desktop.png`): for every visible element, its tag, a short selector, its box in page pixels, 40 computed CSS properties (layout, box model, colours, fonts) and its own text. Elements are recorded in document order, at most `explain.maxElements` of them, and a sidecar stays under 1 MB (texts are dropped first, from the end of the page, then elements; the file then says `"truncated": true`). Each sidecar records the SHA-256 of its screenshot, so it can never be paired with the wrong image. A screenshot whose file name is so long (over 243 bytes) that `.styles.json` would not fit has no sidecar.
 - **Where.** `runs/<id>/<name>.styles.json` for the screenshot, `runs/<id>/baselines/<name>.styles.json` for the baseline it was compared with, and `baselines/<name>.styles.json` next to each approved baseline. A new baseline, `--update-baselines` and approving in the dashboard all move the sidecar together with its PNG; when the new screenshot has no sidecar, the old baseline sidecar is removed. `run.json` lists them in the optional `styles`, `styles_sha256`, `baseline_styles` and `baseline_styles_sha256` fields (still `version: 1`; older dashboards import these runs and simply ignore the sidecars).
@@ -922,7 +1028,7 @@ The concurrency group `release` runs one release at a time and never cancels one
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 1387 Vitest unit, integration & browser tests
+# Run all 1495 Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -949,7 +1055,7 @@ node tests/verify-phase-5.js
  ✓ tests/capture-integration.test.js (6 tests)
  ✓ tests/cli-strict.test.js (5 tests)
  ✓ tests/cli-json.test.js (26 tests)
- ✓ tests/result.test.js (25 tests)
+ ✓ tests/result.test.js (26 tests)
  ✓ tests/shared-text.test.js (4 tests)
  ✓ tests/display.test.js (8 tests)
  ✓ tests/json-target.test.js (7 tests)
@@ -965,7 +1071,7 @@ node tests/verify-phase-5.js
  ✓ tests/docker.test.js (3 tests)
  ✓ tests/action.test.js (241 tests)
  ✓ tests/action-report.test.js (65 tests)
- ✓ tests/pr-comment.test.js (85 tests)
+ ✓ tests/pr-comment.test.js (90 tests)
  ✓ tests/release.test.js (113 tests)
  ✓ tests/sync-readme-version.test.js (7 tests)
  ✓ tests/manifest.test.js (20 tests)
@@ -979,6 +1085,9 @@ node tests/verify-phase-5.js
  ✓ tests/styles-sidecar.test.js (71 tests)
  ✓ tests/styles-capture.test.js (17 tests)
  ✓ tests/styles-baselines.test.js (12 tests)
+ ✓ tests/explain.test.js (77 tests)
+ ✓ tests/explain-wiring.test.js (19 tests)
+ ✓ tests/explain-demo.test.js (4 tests)
  ✓ tests/styles-hardening.test.js (14 tests)
  ✓ tests/styles-hardening-unit.test.js (25 tests)
  ✓ tests/long-names.test.js (3 tests)
@@ -991,12 +1100,12 @@ node tests/verify-phase-5.js
  ✓ tests/viewModels.test.js (32 tests)
  ✓ tests/theme-contrast.test.js (9 tests)
  ✓ tests/responsive-theme.test.js (9 tests)
- ✓ tests/reporter.test.js (16 tests)
+ ✓ tests/reporter.test.js (18 tests)
  ✓ tests/a11y-axe.test.js (14 tests)
  ✓ tests/keyboard-ui.test.js (20 tests)
 
- Test Files  51 passed (51)
-      Tests  1387 passed (1387)
+ Test Files  54 passed (54)
+      Tests  1495 passed (1495)
 ```
 
 ---

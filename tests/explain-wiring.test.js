@@ -93,6 +93,16 @@ describe('compareSnapshot: what changed', () => {
     expect(manifest.snapshots[1]).toMatchObject({ changes: null, changes_sha256: null });
   });
 
+  it('run.json refuses two snapshots that share one changes file (a backstop like the other files)', () => {
+    const r = run();
+    const other = { ...r, route: '/b', viewport: 'x', currentPath: path.join(runDir, 'b-x.png'), diffPath: null, baselinePath: path.join(baselinesDir, 'b-x.png'), baselineSnapshotPath: null, stylesPath: null, baselineStylesPath: null };
+    fs.writeFileSync(other.currentPath, 'x');
+    expect(() => buildRunManifest({
+      runId: 'run_1', createdAt: new Date(), status: 'FAILED', threshold: 0.01, pixelmatchThreshold: 0.1, strict: false, mode: 'compare',
+      runDir, baselinesDir, results: [r, other]
+    })).toThrow(/share the changes file "index-desktop.changes.json"/);
+  });
+
   it('reads the run\'s copy of the baseline sidecar (made from the shared one)', () => {
     run();
     expect(fs.existsSync(path.join(runDir, 'baselines', 'index-desktop.styles.json'))).toBe(true);
