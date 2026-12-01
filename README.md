@@ -1030,7 +1030,7 @@ The concurrency group `release` runs one release at a time and never cancels one
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 1537 Vitest unit, integration & browser tests
+# Run all 1541 Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -1084,9 +1084,9 @@ node tests/verify-phase-5.js
  ✓ tests/approve-all.test.js (21 tests)
  ✓ tests/approve-all-api.test.js (12 tests)
  ✓ tests/approve-styles.test.js (13 tests)
- ✓ tests/styles-sidecar.test.js (71 tests)
+ ✓ tests/styles-sidecar.test.js (72 tests)
  ✓ tests/styles-capture.test.js (17 tests)
- ✓ tests/styles-baselines.test.js (12 tests)
+ ✓ tests/styles-baselines.test.js (15 tests)
  ✓ tests/explain.test.js (104 tests)
  ✓ tests/explain-wiring.test.js (22 tests)
  ✓ tests/explain-perf.test.js (11 tests)
@@ -1108,7 +1108,7 @@ node tests/verify-phase-5.js
  ✓ tests/keyboard-ui.test.js (20 tests)
 
  Test Files  55 passed (55)
-      Tests  1537 passed (1537)
+      Tests  1541 passed (1541)
 ```
 
 ---
