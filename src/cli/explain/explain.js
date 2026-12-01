@@ -280,6 +280,11 @@ export function explainChanges({ regions: found, baseline, current, image, unava
     return starts;
   }
 
+  const outOfFlow = (c) => {
+    const position = C.value(c, 'position');
+    return position === 'absolute' || position === 'fixed';
+  };
+
   /** A cause among the earlier siblings of the group starting at position `start`. */
   const siblingCauseCache = new Map();
   function siblingCause(parent, axis, start, target) {
@@ -291,6 +296,7 @@ export function explainChanges({ regions: found, baseline, current, image, unava
       step();
       count('siblingSteps');
       const s = siblings[k];
+      if (outOfFlow(s)) continue; // absolutely positioned or fixed: pushes nothing
       const sel = clip(C.el[s].sel);
       const sb = curToBase[s];
       if (sb === -1) {
@@ -362,10 +368,9 @@ export function explainChanges({ regions: found, baseline, current, image, unava
         }
       }
       if (result) break;
-      // Earlier siblings that moved the same way were pushed too: look before their group.
-      const start = groupStarts(parent, axis)[C.siblingIndex[node]];
-      result = siblingCause(parent, axis, start, target);
-      if (result) break;
+      // The parent's padding or border first (it pushes all of its content), then
+      // earlier siblings: those that moved the same way were pushed too, so the search
+      // starts before their group.
       if (parent !== -1) {
         for (const name of PARENT_PROPS[axis]) {
           const p = propDelta(parent, name);
@@ -374,6 +379,12 @@ export function explainChanges({ regions: found, baseline, current, image, unava
             break;
           }
         }
+      }
+      if (result) break;
+      const start = groupStarts(parent, axis)[C.siblingIndex[node]];
+      result = siblingCause(parent, axis, start, target);
+      if (result) break;
+      if (parent !== -1) {
         // Centred in a parent that grew by g: the child moves by g/2.
         const pb = curToBase[parent];
         const pg = up.dw === undefined ? 0 : axis === 'y' ? up.dh : up.dw;
