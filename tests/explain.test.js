@@ -102,6 +102,43 @@ describe('matchElements', () => {
     expect(m.baselineOnly).toEqual([]);
   });
 
+  it('a text change is reported even when another element now has the old text (review #4)', () => {
+    // #buy1 went "Buy" -> "Sold out" and a new #buy2 says "Buy": ids can't shift, so #buy1 stays #buy1.
+    const a = sidecar([body(), { tag: 'button', sel: '#buy1', box: [10, 10, 80, 30], t: 'Buy' }]);
+    const b = sidecar([body(), { tag: 'button', sel: '#buy1', box: [10, 10, 80, 30], t: 'Sold out' }, { tag: 'button', sel: '#buy2', box: [500, 400, 80, 30], t: 'Buy' }]);
+    expect(matchElements(a, b).pairs).toEqual([[0, 0], [1, 1]]);
+    const doc = explain([[0, 0, 800, 600]], a, b);
+    expect(doc.regions[0].changes.map((c) => `${c.kind} ${c.selector}`)).toEqual(['text #buy1', 'added #buy2']);
+    expect(doc.regions[0].changes[0].text).toEqual({ from: 'Buy', to: 'Sold out' });
+  });
+
+  it('a shifted :nth-of-type only counts for the same kind of item, not one that kept its own place', () => {
+    // p:nth-of-type(1) changed its text to "B"; p:nth-of-type(2) said "A" before and still does.
+    const a = sidecar([body(), { tag: 'p', sel: 'body > p:nth-of-type(1)', box: [0, 0, 100, 20], t: 'A' }, { tag: 'p', sel: 'body > p:nth-of-type(2)', box: [0, 20, 100, 20], t: 'A' }]);
+    const b = sidecar([body(), { tag: 'p', sel: 'body > p:nth-of-type(1)', box: [0, 0, 100, 20], t: 'B' }, { tag: 'p', sel: 'body > p:nth-of-type(2)', box: [0, 20, 100, 20], t: 'A' }]);
+    expect(matchElements(a, b).pairs).toEqual([[0, 0], [1, 1], [2, 2]]);
+    // ...and an element elsewhere with the old text is not a shift either.
+    const c = sidecar([body(), { tag: 'p', sel: 'body > p:nth-of-type(1)', box: [0, 0, 100, 20], t: 'B' }, { tag: 'p', sel: 'body > p:nth-of-type(2)', box: [0, 20, 100, 20], t: 'A' }, { tag: 'p', sel: 'body > aside > p', box: [0, 40, 100, 20], t: 'A' }]);
+    expect(matchElements(a, c).baseToCur[1]).toBe(1);
+  });
+
+  it('image-only lists with an insertion pair by file name (review #8)', () => {
+    const items = (srcs) => srcs.flatMap((src, i) => [
+      { tag: 'li', sel: `ul > li:nth-of-type(${i + 1})`, box: [0, i * 100, 200, 100], p: 1 },
+      { tag: 'img', sel: `ul > li:nth-of-type(${i + 1}) > img`, box: [0, i * 100, 200, 100], p: 2 + i * 2, src }]);
+    const a = sidecar([body(), { tag: 'ul', sel: 'ul', box: [0, 0, 200, 300] }, ...items(['a.png', 'b.png', 'c.png'])]);
+    const b = sidecar([body(), { tag: 'ul', sel: 'ul', box: [0, 0, 200, 400] }, ...items(['new.png', 'a.png', 'b.png', 'c.png'])]);
+    const m = matchElements(a, b);
+    for (const name of ['a.png', 'b.png', 'c.png']) {
+      const from = a.elements.findIndex((e) => e.src === name);
+      expect(b.elements[m.baseToCur[from]].src).toBe(name);
+    }
+    const doc = explain([[0, 0, 200, 400]], a, b);
+    const all = doc.regions[0].changes;
+    expect(all.some((c) => c.kind === 'style')).toBe(false); // no "src a.png -> new.png"
+    expect(all).toContainEqual(expect.objectContaining({ kind: 'added', selector: 'ul > li:nth-of-type(1) > img' }));
+  });
+
   it('pairs by tag and text when the selector changed', () => {
     const a = sidecar([body(), { tag: 'h1', sel: 'h1.old', box: [0, 0, 100, 20], t: 'Hello' }]);
     const b = sidecar([body(), { tag: 'h1', sel: 'h1.new', box: [0, 300, 100, 20], t: 'Hello' }]);
