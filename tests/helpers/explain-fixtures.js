@@ -73,3 +73,36 @@ export function diffImageWith(width, height, red, yellow = []) {
 }
 
 export const IMAGE = Object.freeze({ width: 800, height: 600, baseline_height: 600, current_height: 600 });
+
+/**
+ * The reviewer's perf shapes. "inserted": body > n-1 divs, and in the current page a <p>
+ * inserted at the top that pushes every div down by h px (all of them moved, one region
+ * over everything). "stacked": n-1 spans per page with different ids, all at almost the
+ * same spot (match pass 3 looks at one crowded grid cell).
+ */
+export function perfShape(kind, n, h = 5) {
+  if (kind === 'inserted') {
+    const b = [{ tag: 'body', sel: 'body', box: [0, 0, 1280, n * h], p: -1 }];
+    for (let i = 0; i < n - 1; i++) b.push({ tag: 'div', sel: `body > div:nth-of-type(${i + 1})`, box: [0, i * h, 1280, h], p: 0 });
+    const c = [{ tag: 'body', sel: 'body', box: [0, 0, 1280, n * h + h], p: -1 }, { tag: 'p', sel: 'body > p', box: [0, 0, 1280, h], p: 0 }];
+    for (let i = 0; i < n - 2; i++) c.push({ tag: 'div', sel: `body > div:nth-of-type(${i + 1})`, box: [0, (i + 1) * h, 1280, h], p: 0 });
+    return {
+      baseline: sidecar(b, { height: Math.min(n * h, 100000) }),
+      current: sidecar(c, { height: Math.min(n * h, 100000) }),
+      regions: { regions: [{ id: 1, box: [0, 0, 1280, n * h], pixels: 1000 }], regions_truncated: false, page_height_change: null },
+      image: { width: 1280, height: n * h, baseline_height: n * h, current_height: n * h }
+    };
+  }
+  const b = [{ tag: 'body', sel: 'body', box: [0, 0, 1280, 800], p: -1 }];
+  const c = [{ tag: 'body', sel: 'body', box: [0, 0, 1280, 800], p: -1 }];
+  for (let i = 0; i < n - 1; i++) {
+    b.push({ tag: 'span', sel: `#a${i}`, box: [10, 10, 20, 20], p: 0 });
+    c.push({ tag: 'span', sel: `#b${i}`, box: [12, 12, 20, 20], p: 0 });
+  }
+  return {
+    baseline: sidecar(b),
+    current: sidecar(c),
+    regions: { regions: [{ id: 1, box: [0, 0, 100, 100], pixels: 1000 }], regions_truncated: false, page_height_change: null },
+    image: { width: 1280, height: 800, baseline_height: 800, current_height: 800 }
+  };
+}
