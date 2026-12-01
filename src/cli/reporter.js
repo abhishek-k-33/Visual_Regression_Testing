@@ -85,8 +85,9 @@ export function generateSummaryMarkdown(options) {
     '### Snapshot Breakdown',
     ''
   ];
-  // "What changed" (since 1.1.0): a column only when some snapshot was explained.
-  const withExplanation = results.some((r) => r.explanation);
+  // "What changed" (since 1.1.0): a column only when some snapshot has a headline (the
+  // PR comment's rule), so runs against baselines without sidecars keep the old table.
+  const withExplanation = results.some((r) => typeof r.explanation?.headline === 'string' && r.explanation.headline !== '');
   lines.push(withExplanation
     ? '| Status | Route | Viewport | Mismatch | Details | What changed |'
     : '| Status | Route | Viewport | Mismatch | Details |');
