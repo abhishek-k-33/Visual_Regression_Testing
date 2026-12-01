@@ -1,13 +1,14 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import app from '../src/server/app.js';
 import { initDb, closeDb, getTestRunById, getSnapshotsByRunId } from '../src/server/db.js';
-import { isImportBusy, RETRY_AFTER_SECONDS, DEFAULT_MAX_UPLOAD_BYTES } from '../src/server/uploadImport.js';
+import { isImportBusy, RETRY_AFTER_SECONDS, DEFAULT_MAX_UPLOAD_BYTES, LINGER_MAX_BYTES } from '../src/server/uploadImport.js';
 import { writeZip, folderEntries } from './helpers/zip.js';
 import { writeFakeRun } from './helpers/fake-run.js';
 
@@ -124,6 +125,33 @@ function post({ body, headers = {}, chunks = null, chunkDelay = 0, holdAfterByte
   });
 }
 
+/** One chunk of a chunked request body. */
+const frame = (size) => Buffer.concat([Buffer.from(`${size.toString(16)}\r\n`), Buffer.alloc(size, 7), Buffer.from('\r\n')]);
+
+/**
+ * A chunked upload on a raw socket, so a test decides when the client reads. Starts
+ * paused (nothing is read until finish() or resume()). finish() ends the body and
+ * resolves with everything received and the first socket error (null if none).
+ */
+function rawUpload() {
+  const socket = net.connect(port, '127.0.0.1');
+  socket.pause();
+  const client = { socket, closed: false, error: null };
+  socket.on('error', (err) => { client.error ??= err; });
+  const closed = new Promise((resolve) => socket.on('close', () => { client.closed = true; resolve(); }));
+  socket.write('POST /api/imports HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Requested-With: test\r\n' +
+    'Content-Type: application/zip\r\nTransfer-Encoding: chunked\r\n\r\n');
+  client.finish = async () => {
+    let text = '';
+    socket.on('data', (c) => { text += c; });
+    socket.resume();
+    if (!socket.destroyed) socket.end('0\r\n\r\n');
+    await closed;
+    return { text, error: client.error ? client.error.code || client.error.message : null };
+  };
+  return client;
+}
+
 describe('POST /api/imports', () => {
   it('201: imports an artifact; the run is in the DB and the dashboard; re-upload is 200', async () => {
     const { body, manifest } = artifact({ runId: 'ci_upload_1' });
@@ -208,6 +236,101 @@ describe('POST /api/imports', () => {
       expect(res.json.error).toContain('20 KB limit');
       expect(finishedAtResponse).toBe(false); // answered before the client finished sending
     });
+
+    // The 413 above comes while the client is still sending. Closing the connection then
+    // must not reset it: a reset makes the client's next write fail (EPIPE/ECONNRESET),
+    // and a client that writes before it reads (any busy one) never sees the 413.
+    it('a client still uploading when the 413 arrives can read it (no connection reset)', async () => {
+      process.env.VISUAL_IMPORT_MAX_UPLOAD_BYTES = '20000';
+      for (let i = 0; i < 3; i++) {
+        const client = rawUpload();
+        let serverRes;
+        server.once('request', (_req, res) => { serverRes = res; });
+        for (let k = 0; k < 6; k++) client.socket.write(frame(4096)); // 24 KB: over the cap
+        await waitFor(() => serverRes?.headersSent); // the server has answered...
+        await sleep(100); // ...and had time to close the connection, if it was going to
+        // The upload carries on, as it would from a client busy writing, before it reads.
+        client.socket.write(frame(4096));
+        await sleep(50);
+        client.socket.write(frame(4096));
+        await sleep(50);
+        const { text, error } = await client.finish();
+        expect(error).toBeNull();
+        expect(text).toMatch(/^HTTP\/1\.1 413 /);
+        expect(text.toLowerCase()).toContain('connection: close');
+        expect(JSON.parse(text.slice(text.indexOf('\r\n\r\n') + 4)).error).toContain('20 KB limit');
+      }
+    });
+
+    it('a client sending at full speed reads the 413 (x5)', async () => {
+      process.env.VISUAL_IMPORT_MAX_UPLOAD_BYTES = '20000';
+      for (let i = 0; i < 5; i++) {
+        const res = await new Promise((resolve, reject) => {
+          let done = false;
+          const req = http.request({
+            host: '127.0.0.1', port, method: 'POST', path: '/api/imports',
+            headers: { 'X-Requested-With': 'test', 'Content-Type': 'application/zip' }
+          }, (response) => {
+            let text = '';
+            response.setEncoding('utf8');
+            response.on('data', (c) => { text += c; });
+            response.on('end', () => { done = true; resolve({ status: response.statusCode, text }); });
+          });
+          req.on('error', (err) => { if (!done) reject(err); }); // no grace period: any error fails
+          const chunk = Buffer.alloc(16384, 7);
+          let sent = 0;
+          const pump = () => {
+            while (!done && !req.destroyed && sent < 2 * 1024 * 1024) {
+              sent += chunk.length;
+              if (!req.write(chunk)) return req.once('drain', pump);
+            }
+            if (!done && !req.destroyed) req.end();
+          };
+          pump();
+        });
+        expect(res.status).toBe(413);
+        expect(JSON.parse(res.text).error).toContain('20 KB limit');
+      }
+    });
+
+    it('stops reading the rest of the body after LINGER_MAX_BYTES', async () => {
+      process.env.VISUAL_IMPORT_MAX_UPLOAD_BYTES = '20000';
+      const client = rawUpload();
+      client.socket.resume(); // reads (and ignores) the 413
+      const block = frame(64 * 1024);
+      const giveUpAt = 128 * 1024 * 1024;
+      let sent = 0;
+      while (!client.closed && sent < giveUpAt) {
+        sent += block.length;
+        if (!client.socket.write(block)) {
+          await new Promise((resolve) => { client.socket.once('drain', resolve); client.socket.once('close', resolve); });
+        }
+      }
+      // Cut off: what was sent is the linger allowance plus what the kernel buffers held
+      // (up to tens of MB on loopback), not everything the client wanted to send.
+      expect(client.closed).toBe(true);
+      expect(sent).toBeGreaterThan(LINGER_MAX_BYTES);
+      expect(sent).toBeLessThan(giveUpAt);
+    });
+
+    it('a client that trickles data after the 413 is disconnected after the linger time', async () => {
+      process.env.VISUAL_IMPORT_MAX_UPLOAD_BYTES = '20000';
+      process.env.VISUAL_IMPORT_IDLE_TIMEOUT_MS = '300'; // lingers min(LINGER_MAX_MS, idle)
+      const client = rawUpload();
+      let text = '';
+      client.socket.on('data', (c) => { text += c; });
+      client.socket.resume();
+      for (let k = 0; k < 6; k++) client.socket.write(frame(4096));
+      await waitFor(() => text.includes('"success":false'));
+      const answered = Date.now();
+      while (!client.closed && Date.now() - answered < 5000) { // never idle, never finished
+        client.socket.write(frame(1024));
+        await sleep(20);
+      }
+      expect(client.closed).toBe(true);
+      expect(Date.now() - answered).toBeLessThan(2000);
+      expect(text).toMatch(/^HTTP\/1\.1 413 /);
+    }, 10000);
   });
 
   it('a client that aborts mid-upload leaves no temp file', async () => {

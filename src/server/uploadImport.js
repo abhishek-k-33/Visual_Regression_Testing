@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Transform } from 'node:stream';
+import { Transform, finished } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { importRuns, ImportError } from './importRuns.js';
 import { sanitizeForDisplay } from '../shared/text.js';
@@ -27,6 +27,10 @@ export const DEFAULT_MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 export const UPLOAD_CONTENT_TYPES = Object.freeze(['application/zip', 'application/x-zip-compressed', 'application/octet-stream']);
 export const RETRY_AFTER_SECONDS = 15;
 export const DEFAULT_IDLE_TIMEOUT_MS = 30 * 1000;
+/** After an early error response, how much more of the body is read (and thrown away)... */
+export const LINGER_MAX_BYTES = 4 * 1024 * 1024;
+/** ...and for how long at most (never longer than the idle timeout), before disconnecting. */
+export const LINGER_MAX_MS = 5 * 1000;
 const MIN_FREE_BYTES = 1024 * 1024 * 1024;
 const UPLOAD_PREFIX = '.upload-';
 const STALE_UPLOAD_MS = 60 * 60 * 1000;
@@ -121,16 +125,46 @@ function mediaType(req) {
 /**
  * Sends an error. When the request body was not (fully) read, the connection is closed
  * after the response and the rest of the body is discarded rather than stored.
+ *
+ * That close must not reset the connection. Closing a socket that the client is still
+ * sending to (or with its data unread) makes the kernel answer with a TCP reset; a client
+ * that is still uploading then fails its next write (EPIPE/ECONNRESET) and usually never
+ * reads the response (RFC 9112, section 9.6). So the whole response goes out first, with
+ * Connection: close and a Content-Length (the client knows it is complete), and the rest
+ * of the body is read and dropped until the client has sent it all or closes; only then
+ * is the connection closed. A client that keeps sending is disconnected after
+ * LINGER_MAX_BYTES more bytes or `lingerMs`, whichever comes first.
  */
-function sendError(req, res, status, message, { bodyUnread = false, headers = {} } = {}) {
+function sendError(req, res, status, message, { bodyUnread = false, headers = {}, lingerMs = LINGER_MAX_MS } = {}) {
   if (res.headersSent || res.destroyed) return;
-  if (bodyUnread) res.set('Connection', 'close');
   res.set(headers);
-  res.status(status).json({ success: false, error: sanitizeForDisplay(message) });
-  if (bodyUnread) {
-    req.unpipe();
-    req.resume();
+  const payload = { success: false, error: sanitizeForDisplay(message) };
+  if (!bodyUnread) {
+    res.status(status).json(payload);
+    return;
   }
+  const { socket } = req;
+  if (!socket || socket.destroyed) return;
+  const body = Buffer.from(JSON.stringify(payload));
+  res.status(status).set({
+    Connection: 'close',
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': String(body.length)
+  });
+  res.write(body); // the complete response; res.end() (which closes) waits for the body
+
+  const deadline = setTimeout(() => socket.destroy(), lingerMs);
+  let discarded = 0;
+  req.unpipe();
+  req.on('data', (chunk) => {
+    discarded += chunk.length;
+    if (discarded > LINGER_MAX_BYTES) socket.destroy();
+  });
+  req.resume(); // a 'data' listener alone does not restart a request that unpipe() paused
+  finished(req, () => { // the body ended, or the client (or a limit) closed the connection
+    clearTimeout(deadline);
+    if (!socket.destroyed) res.end();
+  });
 }
 
 /**
@@ -146,20 +180,20 @@ function sendError(req, res, status, message, { bodyUnread = false, headers = {}
  * @param {number} [options.idleMs] - Drop the upload after this long without data (defaults to idleTimeoutMs())
  */
 export async function handleImportUpload(req, res, { storageRoot, db, maxBytes = maxUploadBytes(), idleMs = idleTimeoutMs() }) {
+  const lingerMs = Math.min(LINGER_MAX_MS, idleMs);
   const type = mediaType(req);
   if (!UPLOAD_CONTENT_TYPES.includes(type)) {
     return sendError(req, res, 415,
       `Upload the artifact as a raw .zip body (Content-Type ${UPLOAD_CONTENT_TYPES.join(', ')}), got "${type || 'none'}".`,
-      { bodyUnread: true });
+      { bodyUnread: true, lingerMs });
   }
   if (busy) {
     return sendError(req, res, 503, 'Another import is in progress. Try again when it has finished.',
-      { bodyUnread: true, headers: { 'Retry-After': String(RETRY_AFTER_SECONDS) } });
+      { bodyUnread: true, lingerMs, headers: { 'Retry-After': String(RETRY_AFTER_SECONDS) } });
   }
 
   busy = true;
-  // pipeline() destroys `req` on ANY error (e.g. the temp file can't be created), so
-  // only a destroyed socket means the client went away.
+  // Only a destroyed socket means the client went away (or stalled and was dropped).
   const { socket } = req;
   let tempFile = null;
   let bodyDone = false;
@@ -187,7 +221,17 @@ export async function handleImportUpload(req, res, { storageRoot, db, maxBytes =
         return callback(null, chunk);
       }
     });
-    await pipeline(req, cap, fs.createWriteStream(tempFile, { flags: 'wx', mode: 0o600 }));
+    // Not pipeline(req, ...): that destroys `req` on any error, and once the request is
+    // destroyed the server stops reading the socket, so the error response would end in
+    // a TCP reset (see sendError). `req` is piped in by hand and only its own failure
+    // (the client went away) is passed on; on any other error it is unpiped and paused.
+    req.pipe(cap);
+    const stopWatching = finished(req, (err) => { if (err) cap.destroy(err); });
+    try {
+      await pipeline(cap, fs.createWriteStream(tempFile, { flags: 'wx', mode: 0o600 }));
+    } finally {
+      stopWatching();
+    }
     clearTimeout(idleTimer);
     bodyDone = true;
     if (received === 0) throw new ImportError(400, 'The upload was empty: send the artifact .zip as the request body.');
@@ -222,6 +266,6 @@ export async function handleImportUpload(req, res, { storageRoot, db, maxBytes =
   }
 
   if (!reply || res.destroyed) return;
-  if (reply.error !== undefined) sendError(req, res, reply.status, reply.error, { bodyUnread: !bodyDone });
+  if (reply.error !== undefined) sendError(req, res, reply.status, reply.error, { bodyUnread: !bodyDone, lingerMs });
   else res.status(reply.status).json(reply.body);
 }
