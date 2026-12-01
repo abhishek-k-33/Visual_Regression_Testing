@@ -125,6 +125,16 @@ describe('approval moves the styles sidecar with the baseline', () => {
     expect(leftovers()).toEqual([]);
   });
 
+  it('a run without a sidecar (e.g. imported) keeps a baseline sidecar that already describes its screenshot', () => {
+    // The baseline sidecar was promoted earlier (e.g. by the CI run's own NEW_BASELINE)
+    // and matches the screenshot being approved: removing it would only lose data.
+    const a = seed('run-1', 'home', { baselineStyles: sidecarFor('run-1:home:NEW', 'kept') });
+    approveSnapshot(a.id, db, opts);
+    expect(readPng('home')).toBe('run-1:home:NEW');
+    expect(readStyles('home')).toBe(sidecarFor('run-1:home:NEW', 'kept'));
+    expect(leftovers()).toEqual([]);
+  });
+
   it('a run sidecar that is invalid or describes another PNG is not promoted: the old one is removed', () => {
     const a = seed('run-1', 'bad', { baselineStyles: true, currentStyles: '{"schema":"nope"}' });
     const b = seed('run-1', 'other', { baselineStyles: true, currentStyles: sidecarFor('SOME OTHER PNG') });
@@ -154,13 +164,14 @@ describe('approval moves the styles sidecar with the baseline', () => {
     for (const s of [a, b]) expect(getSnapshotById(s.id, db).status).toBe('DIFF');
   });
 
-  it('a failing sidecar copy restores the PNG that was already replaced', () => {
+  it('a failing sidecar write restores the PNG that was already replaced', () => {
     seed('run-1', 'home', { baselineStyles: true, currentStyles: true });
     const old = readStyles('home');
-    const realCopy = fs.copyFileSync;
-    vi.spyOn(fs, 'copyFileSync').mockImplementation((from, to, mode) => {
-      if (String(from).endsWith('home.styles.json')) throw new Error('ENOSPC: simulated');
-      return realCopy(from, to, mode);
+    const realWrite = fs.writeFileSync;
+    vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, options) => {
+      // The sidecar's temp file: written from the bytes validated while planning
+      if (/\.vrt-[0-9a-f]+\.tmp$/.test(String(file))) throw new Error('ENOSPC: simulated');
+      return realWrite(file, data, options);
     });
     expect(() => approveAllPending('run-1', db, opts)).toThrow('ENOSPC: simulated');
     expect(readPng('home')).toBe('OLD_home');
@@ -236,6 +247,7 @@ describe('approval moves the styles sidecar with the baseline', () => {
     const a = seed('run-1', 'home', { currentStyles: true });
     const plan = planApproval(a, storageRoot);
     expect(plan.files.map((f) => f.target)).toEqual([fs.realpathSync(a.baseline_path), path.join(fs.realpathSync(baselinesDir), 'home.styles.json')]);
-    expect(plan.files[1].source).toBe(path.join(fs.realpathSync(path.join(storageRoot, 'runs', 'run-1')), 'home.styles.json'));
+    // The sidecar is carried as the bytes that were validated, not re-read when writing.
+    expect(plan.files[1].data).toBe(fs.readFileSync(path.join(fs.realpathSync(path.join(storageRoot, 'runs', 'run-1')), 'home.styles.json'), 'utf8'));
   });
 });

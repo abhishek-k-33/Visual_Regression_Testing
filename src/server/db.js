@@ -3,7 +3,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getStorageRoot, resolvePngInside } from './paths.js';
-import { readStylesSidecar, stylesPathFor } from '../cli/styles/sidecar.js';
+import { readStylesSidecar, stylesPathFor, fitsFileName, hiddenSiblingName } from '../cli/styles/sidecar.js';
 
 /**
  * Default database path: data.sqlite inside the storage root (see getStorageRoot).
@@ -372,8 +372,8 @@ const STALE_BASELINE_MESSAGE =
  * Approving is always allowed when the baseline already equals this run's screenshot,
  * since the copy then changes nothing.
  */
-function assertBaselineUnchanged(snapshot, source, target) {
-  if (isBaselineStale(snapshot, { source, target })) throw new Error(STALE_BASELINE_MESSAGE);
+function assertBaselineUnchanged(snapshot, source, target, hash = hashFile) {
+  if (isBaselineStale(snapshot, { source, target, hash })) throw new Error(STALE_BASELINE_MESSAGE);
 }
 
 /**
@@ -426,24 +426,38 @@ export function planApproval(snapshot, storageRoot = getStorageRoot()) {
   }
   const source = resolvePngInside(snapshot.current_path, path.join(storageRoot, 'runs'));
   const target = resolvePngInside(snapshot.baseline_path, path.join(storageRoot, 'baselines'), { mustExist: false });
+  // Each file is hashed at most once while planning.
+  const hashes = new Map();
+  const hash = (file) => {
+    if (!hashes.has(file)) hashes.set(file, hashFile(file));
+    return hashes.get(file);
+  };
   try {
-    assertBaselineUnchanged(snapshot, source, target);
+    assertBaselineUnchanged(snapshot, source, target, hash);
   } catch (err) {
     throw conflictError(err.message, [conflictEntry(snapshot)]);
   }
-  // The styles sidecars sit next to the already-resolved PNGs (same real folders).
+  // What each file looked like when it was checked; re-checked just before writing.
+  const files = [{ source, target, seen: fs.existsSync(target) ? hash(target) : 'none' }];
+
+  // The styles sidecars sit next to the already-resolved PNGs (same real folders). A
+  // name too long to exist (a PNG name close to 255 bytes) means there is none.
   const sourceStyles = stylesPathFor(source);
   const targetStyles = stylesPathFor(target);
-  assertNotLinked(sourceStyles, snapshot.current_path);
-  assertNotLinked(targetStyles, snapshot.baseline_path);
-  // A sidecar is promoted only when it is valid and describes this very screenshot;
-  // otherwise approving removes the baseline's sidecar, which would describe the old image.
-  const stylesUsable = readStylesSidecar(sourceStyles, { pngSha256: hashFile(source) }).available;
-  // What each file looked like when it was checked; re-checked just before writing.
-  const files = [
-    { source, target, seen: baselineState(target) },
-    { source: stylesUsable ? sourceStyles : null, target: targetStyles, seen: baselineState(targetStyles) }
-  ];
+  if (fitsFileName(targetStyles)) {
+    assertNotLinked(sourceStyles, snapshot.current_path);
+    assertNotLinked(targetStyles, snapshot.baseline_path);
+    const pngSha256 = hash(source);
+    const promoted = readStylesSidecar(sourceStyles, { pngSha256 });
+    if (promoted.available) {
+      // Written from the bytes that were validated (no second read of the source).
+      files.push({ data: promoted.text, target: targetStyles, seen: baselineState(targetStyles) });
+    } else if (!readStylesSidecar(targetStyles, { pngSha256 }).available) {
+      // No usable sidecar in the run (e.g. an imported run): the baseline's would
+      // describe the old image, so it goes, unless it already describes this one.
+      files.push({ source: null, target: targetStyles, seen: baselineState(targetStyles) });
+    }
+  }
   return { snapshot, source, target, seen: files[0].seen, files };
 }
 
@@ -466,9 +480,12 @@ function baselineState(target) {
   return fs.existsSync(target) ? hashFile(target) : 'none';
 }
 
-/** Hidden sibling path used for temp copies and backups (never served: not a ".png"). */
+/**
+ * Hidden sibling path used for temp copies and backups (never served: not a ".png").
+ * Short (".vrt-<hex>.tmp"), so it fits whatever the length of the target's name.
+ */
 function siblingPath(target, kind) {
-  return path.join(path.dirname(target), `.${path.basename(target)}.${crypto.randomBytes(8).toString('hex')}.${kind}`);
+  return hiddenSiblingName(path.dirname(target), kind);
 }
 
 /**
@@ -521,11 +538,12 @@ function backUpBaseline(target) {
 
 /**
  * Promotes every planned screenshot (and its styles sidecar) and records the approvals,
- * all or nothing. Each plan lists its files: { source, target, seen }, the PNG first. For
- * each file: re-check that the target is still what planning saw (else 409 Conflict);
- * then either copy the source to a hidden temp file, keep the old target as a hidden
- * backup and rename the temp file over the target, or (source null: a run without a
- * usable sidecar) keep the old target as a backup and remove it. All status changes
+ * all or nothing. Each plan lists its files: { source | data, target, seen }, the PNG
+ * first. For each file: re-check that the target is still what planning saw (else 409
+ * Conflict); then either write the source file (or the data) to a hidden temp file, keep
+ * the old target as a hidden backup and rename the temp file over the target, or
+ * (neither: a run without a usable sidecar) keep the old target as a backup and remove
+ * it. All status changes
  * happen in one transaction. On any failure, backups are renamed back, new files
  * removed, and the error rethrown (mentioning any file that could not be restored).
  */
@@ -534,14 +552,14 @@ function executeApprovalPlans(plans, db) {
   let tmp = null;
   try {
     for (const { snapshot, files } of plans) {
-      for (const { source, target, seen } of files) {
+      for (const { source, data, target, seen } of files) {
         if (baselineState(target) !== seen) {
           throw conflictError(
             'Conflict: a baseline changed while the batch was being approved. Re-run the visual tests and review the new result instead.',
             [conflictEntry(snapshot)]
           );
         }
-        if (!source) {
+        if (!source && data === undefined) {
           if (seen === 'none') continue; // nothing to remove
           const backup = backUpBaseline(target);
           written.push({ target, backup });
@@ -549,7 +567,8 @@ function executeApprovalPlans(plans, db) {
           continue;
         }
         tmp = siblingPath(target, 'tmp');
-        fs.copyFileSync(source, tmp, fs.constants.COPYFILE_EXCL);
+        if (source) fs.copyFileSync(source, tmp, fs.constants.COPYFILE_EXCL);
+        else fs.writeFileSync(tmp, data, { flag: 'wx' });
         const backup = seen === 'none' ? null : backUpBaseline(target);
         written.push({ target, backup }); // before the rename, so a half-done step is still rolled back
         fs.renameSync(tmp, target);
