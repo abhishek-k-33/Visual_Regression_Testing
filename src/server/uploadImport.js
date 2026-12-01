@@ -27,7 +27,7 @@ export const DEFAULT_MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 export const UPLOAD_CONTENT_TYPES = Object.freeze(['application/zip', 'application/x-zip-compressed', 'application/octet-stream']);
 export const RETRY_AFTER_SECONDS = 15;
 export const DEFAULT_IDLE_TIMEOUT_MS = 30 * 1000;
-/** After an early error response, how much more of the body is read (and thrown away)... */
+/** After an early error response, how many more bytes (on the wire) are read and thrown away... */
 export const LINGER_MAX_BYTES = 4 * 1024 * 1024;
 /** ...and for how long at most (never longer than the idle timeout), before disconnecting. */
 export const LINGER_MAX_MS = 5 * 1000;
@@ -133,7 +133,7 @@ function mediaType(req) {
  * Connection: close and a Content-Length (the client knows it is complete), and the rest
  * of the body is read and dropped until the client has sent it all or closes; only then
  * is the connection closed. A client that keeps sending is disconnected after
- * LINGER_MAX_BYTES more bytes or `lingerMs`, whichever comes first.
+ * LINGER_MAX_BYTES more bytes on the wire or `lingerMs`, whichever comes first.
  */
 function sendError(req, res, status, message, { bodyUnread = false, headers = {}, lingerMs = LINGER_MAX_MS } = {}) {
   if (res.headersSent || res.destroyed) return;
@@ -153,12 +153,12 @@ function sendError(req, res, status, message, { bodyUnread = false, headers = {}
   });
   res.write(body); // the complete response; res.end() (which closes) waits for the body
 
-  const deadline = setTimeout(() => socket.destroy(), lingerMs);
-  let discarded = 0;
+  const deadline = setTimeout(() => socket.destroy(), lingerMs).unref();
+  // Bytes on the wire, not body bytes: chunk framing and extensions cost parsing too.
+  const readBefore = socket.bytesRead;
   req.unpipe();
-  req.on('data', (chunk) => {
-    discarded += chunk.length;
-    if (discarded > LINGER_MAX_BYTES) socket.destroy();
+  req.on('data', () => {
+    if (socket.bytesRead - readBefore > LINGER_MAX_BYTES) socket.destroy();
   });
   req.resume(); // a 'data' listener alone does not restart a request that unpipe() paused
   finished(req, () => { // the body ended, or the client (or a limit) closed the connection

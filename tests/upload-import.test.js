@@ -366,6 +366,14 @@ describe('POST /api/imports', () => {
       expect(sent).toBeLessThan(giveUpAt);
     }, 10000);
 
+    it('counts the bytes on the wire, so chunk extensions cannot stretch the linger', async () => {
+      // One body byte per ~8 KB on the wire: counted as body, 4 MB would be ~32 GB to parse.
+      const withExtension = Buffer.from(`1;${'x'.repeat(8000)}\r\nX\r\n`);
+      const { closed, ms } = await sendUntilCutOff(Buffer.concat(Array.from({ length: 64 }, () => withExtension)));
+      expect(closed).toBe(true);
+      expect(ms).toBeLessThan(2000);
+    }, 10000);
+
     it('a client that trickles data after the 413 is disconnected after the linger time', async () => {
       process.env.VISUAL_IMPORT_MAX_UPLOAD_BYTES = '20000';
       process.env.VISUAL_IMPORT_IDLE_TIMEOUT_MS = '300'; // lingers min(LINGER_MAX_MS, idle)
