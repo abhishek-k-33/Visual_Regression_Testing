@@ -1,0 +1,44 @@
+{
+  "schema": "visual-ci-changes",
+  "version": 1,
+  "status": "explained",
+  "unavailable_reason": null,
+  "image": {
+    "width": 16,
+    "height": 12,
+    "baseline_height": 12,
+    "current_height": 12
+  },
+  "page_height_change": null,
+  "page_width_change": null,
+  "regions": [
+    {
+      "id": 1,
+      "box": [0, 0, 16, 12],
+      "pixels": 192,
+      "more": 0,
+      "changes": [
+        {
+          "kind": "style",
+          "selector": "body",
+          "tag": "body",
+          "props": [
+            {
+              "name": "background-color",
+              "from": "rgb(30, 30, 200)",
+              "to": "rgb(200, 30, 30)"
+            }
+          ],
+          "props_more": 0,
+          "text": null,
+          "box": null,
+          "move": null,
+          "cause": null,
+          "hint": null
+        }
+      ]
+    }
+  ],
+  "regions_truncated": false,
+  "styles_truncated": false
+}
