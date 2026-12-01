@@ -150,7 +150,7 @@ export const CHANGES_LIMITS = Object.freeze({
 export const CHANGE_STATUSES = Object.freeze(['explained', 'partial', 'unexplained', 'unavailable']);
 export const CHANGE_KINDS = Object.freeze(['style', 'text', 'resized', 'moved', 'added', 'removed', 'unexplained']);
 export const CHANGE_HINTS = Object.freeze(['image', 'canvas', 'font-or-rendering']);
-const CHANGE_REASONS = ['no-baseline-styles', 'no-current-styles', 'baseline-styles-mismatch', 'explain-disabled'];
+const CHANGE_REASONS = ['no-baseline-styles', 'no-current-styles', 'baseline-styles-mismatch'];
 const CAUSE_KINDS = ['text', 'added'];
 
 /** Exactly these keys, no others. */
@@ -241,7 +241,7 @@ function checkChange(ch, at) {
  *   schema: 'visual-ci-changes', version: 1,
  *   status: 'explained' | 'partial' | 'unexplained' | 'unavailable',
  *   unavailable_reason: null | 'no-baseline-styles' | 'no-current-styles' |
- *                       'baseline-styles-mismatch' | 'explain-disabled',
+ *                       'baseline-styles-mismatch',
  *   image: { width, height, baseline_height, current_height },
  *   page_height_change: null | { from, to },
  *   regions: [{ id, box: [x, y, w, h], pixels, more, changes: [{

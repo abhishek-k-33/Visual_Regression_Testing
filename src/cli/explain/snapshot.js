@@ -16,6 +16,9 @@ import { CHANGES_LIMITS, validateChanges } from '../../shared/schemas.js';
  * CLI prints it. A missing, stale or invalid sidecar is not a failure: the document is
  * written with status "unavailable" and its reason, and still lists the regions.
  *
+ * With explain.enabled false it does nothing at all (not even the regions): "off" means
+ * no file and no explanation, exactly as before 1.1.0. (compare.js does not even call it.)
+ *
  * @param {object} input
  * @param {{ width: number, height: number, data: Uint8Array }} input.diffImage - Decoded diff PNG
  * @param {{ baseline: { width, height }, current: { width, height } }} input.dimensions
@@ -34,6 +37,8 @@ export function explainSnapshot({
   diffImage, dimensions, changesPath, stylesPath, currentSha256, baselineStylesPaths, baselineSha256, explain,
   now = Date.now
 }) {
+  const nothing = { changesPath: null, explanation: null, lines: [], doc: null, warning: null };
+  if (!explain || !explain.enabled) return nothing;
   const started = now();
   const timeoutMs = explain.timeoutMs ?? 5000;
   const canWrite = Boolean(changesPath) && fitsFileName(changesPath);
@@ -55,24 +60,21 @@ export function explainSnapshot({
     let reason = null;
     let baseline = null;
     let current = null;
-    if (!explain.enabled) {
-      reason = 'explain-disabled';
+    let refused = false;
+    for (const file of baselineStylesPaths.filter(Boolean)) {
+      const read = readStylesSidecar(file, { pngSha256: baselineSha256 });
+      if (read.available) {
+        baseline = read.styles;
+        break;
+      }
+      if (read.reason !== 'missing') refused = true;
+    }
+    if (!baseline) {
+      reason = refused ? 'baseline-styles-mismatch' : 'no-baseline-styles';
     } else {
-      let refused = false;
-      for (const file of baselineStylesPaths.filter(Boolean)) {
-        const read = readStylesSidecar(file, { pngSha256: baselineSha256 });
-        if (read.available) {
-          baseline = read.styles;
-          break;
-        }
-        if (read.reason !== 'missing') refused = true;
-      }
-      if (!baseline) reason = refused ? 'baseline-styles-mismatch' : 'no-baseline-styles';
-      else {
-        const read = stylesPath ? readStylesSidecar(stylesPath, { pngSha256: currentSha256 }) : { available: false };
-        if (read.available) current = read.styles;
-        else reason = 'no-current-styles';
-      }
+      const read = stylesPath ? readStylesSidecar(stylesPath, { pngSha256: currentSha256 }) : { available: false };
+      if (read.available) current = read.styles;
+      else reason = 'no-current-styles';
     }
 
     const doc = explainChanges({

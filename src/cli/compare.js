@@ -209,7 +209,8 @@ export function compareSnapshot(snapshot, options) {
   const status = isMatch ? 'MATCH' : 'DIFF';
 
   let explained = noExplanation;
-  if (status === 'DIFF' && options.explain) {
+  // explain.enabled false: nothing at all, the result is exactly as without explain.
+  if (status === 'DIFF' && options.explain?.enabled) {
     // The decoded diff image is used here and dropped: it is not part of the result.
     const out = explainSnapshot({
       diffImage: comparison.diffPng,

@@ -40,9 +40,8 @@
 import { matchElements } from './match.js';
 import { CHANGES_LIMITS, CHANGES_SCHEMA, CHANGES_VERSION } from '../../shared/schemas.js';
 
-export const UNAVAILABLE_REASONS = Object.freeze([
-  'no-baseline-styles', 'no-current-styles', 'baseline-styles-mismatch', 'explain-disabled'
-]);
+// No "explain-disabled": with explain off nothing is written at all.
+export const UNAVAILABLE_REASONS = Object.freeze(['no-baseline-styles', 'no-current-styles', 'baseline-styles-mismatch']);
 
 /** Thrown when the deadline passes; the caller treats it like any other explain failure. */
 export class ExplainTimeoutError extends Error {
