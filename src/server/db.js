@@ -452,9 +452,12 @@ export function planApproval(snapshot, storageRoot = getStorageRoot()) {
     if (promoted.available) {
       // Written from the bytes that were validated (no second read of the source).
       files.push({ data: promoted.text, target: targetStyles, seen: baselineState(targetStyles) });
-    } else if (!readStylesSidecar(targetStyles, { pngSha256 }).available) {
-      // No usable sidecar in the run (e.g. an imported run): the baseline's would
-      // describe the old image, so it goes, unless it already describes this one.
+    } else if (readStylesSidecar(targetStyles, { pngSha256 }).available) {
+      // No usable sidecar in the run (e.g. an imported run), but the baseline's already
+      // describes this screenshot: keep it, as long as it is unchanged at write time.
+      files.push({ keep: true, target: targetStyles, seen: baselineState(targetStyles) });
+    } else {
+      // Otherwise the baseline's would describe the old image: it goes.
       files.push({ source: null, target: targetStyles, seen: baselineState(targetStyles) });
     }
   }
@@ -538,8 +541,8 @@ function backUpBaseline(target) {
 
 /**
  * Promotes every planned screenshot (and its styles sidecar) and records the approvals,
- * all or nothing. Each plan lists its files: { source | data, target, seen }, the PNG
- * first. For each file: re-check that the target is still what planning saw (else 409
+ * all or nothing. Each plan lists its files: { source | data | keep, target, seen }, the
+ * PNG first; a `keep` file is only re-checked. For each file: re-check that the target is still what planning saw (else 409
  * Conflict); then either write the source file (or the data) to a hidden temp file, keep
  * the old target as a hidden backup and rename the temp file over the target, or
  * (neither: a run without a usable sidecar) keep the old target as a backup and remove
@@ -552,13 +555,14 @@ function executeApprovalPlans(plans, db) {
   let tmp = null;
   try {
     for (const { snapshot, files } of plans) {
-      for (const { source, data, target, seen } of files) {
+      for (const { source, data, keep, target, seen } of files) {
         if (baselineState(target) !== seen) {
           throw conflictError(
             'Conflict: a baseline changed while the batch was being approved. Re-run the visual tests and review the new result instead.',
             [conflictEntry(snapshot)]
           );
         }
+        if (keep) continue; // only re-checked
         if (!source && data === undefined) {
           if (seen === 'none') continue; // nothing to remove
           const backup = backUpBaseline(target);

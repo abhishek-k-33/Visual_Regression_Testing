@@ -135,6 +135,29 @@ describe('approval moves the styles sidecar with the baseline', () => {
     expect(leftovers()).toEqual([]);
   });
 
+  it('a kept baseline sidecar that changes before writing is a conflict (409), and nothing changes', () => {
+    const a = seed('run-1', 'home', { baselineStyles: sidecarFor('run-1:home:NEW', 'kept') });
+    const realCopy = fs.copyFileSync;
+    vi.spyOn(fs, 'copyFileSync').mockImplementation((from, to, mode) => {
+      const result = realCopy(from, to, mode);
+      fs.writeFileSync(styles('home'), 'CHANGED ELSEWHERE'); // e.g. --update-baselines, right after planning
+      return result;
+    });
+    const err = (() => {
+      try {
+        approveSnapshot(a.id, db, opts);
+      } catch (e) {
+        return e;
+      }
+      return null;
+    })();
+    expect(err?.status).toBe(409);
+    expect(readPng('home')).toBe('OLD_home');
+    expect(readStyles('home')).toBe('CHANGED ELSEWHERE');
+    expect(getSnapshotById(a.id, db).status).toBe('DIFF');
+    expect(leftovers()).toEqual([]);
+  });
+
   it('a run sidecar that is invalid or describes another PNG is not promoted: the old one is removed', () => {
     const a = seed('run-1', 'bad', { baselineStyles: true, currentStyles: '{"schema":"nope"}' });
     const b = seed('run-1', 'other', { baselineStyles: true, currentStyles: sidecarFor('SOME OTHER PNG') });
