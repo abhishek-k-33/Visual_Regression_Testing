@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { diffRegions } from './regions.js';
 import { explainChanges, fitChanges } from './explain.js';
-import { explanationSummary } from './format.js';
+import { explanationSummary, summaryLines } from './format.js';
 import { readStylesSidecar, fitsFileName, removeIfExists, writeStylesFile } from '../styles/sidecar.js';
 import { CHANGES_LIMITS, validateChanges } from '../../shared/schemas.js';
 
@@ -27,7 +27,8 @@ import { CHANGES_LIMITS, validateChanges } from '../../shared/schemas.js';
  * @param {string} input.baselineSha256 - Hash of the compared baseline
  * @param {{ enabled: boolean, timeoutMs?: number }} input.explain
  * @param {() => number} [input.now]
- * @returns {{ changesPath: string|null, explanation: object|null, doc: object|null, warning: string|null }}
+ * @returns {{ changesPath: string|null, explanation: object|null, lines: string[], doc: object|null, warning: string|null }}
+ *   lines: up to 3 short lines for the terminal (summaryLines)
  */
 export function explainSnapshot({
   diffImage, dimensions, changesPath, stylesPath, currentSha256, baselineStylesPaths, baselineSha256, explain,
@@ -85,7 +86,7 @@ export function explainSnapshot({
       writeStylesFile(changesPath, text); // temp file + rename (any text, not only sidecars)
       written = changesPath;
     }
-    return { changesPath: written, explanation: explanationSummary(fitted), doc: fitted, warning: null };
+    return { changesPath: written, explanation: explanationSummary(fitted), lines: summaryLines(fitted), doc: fitted, warning: null };
   } catch (err) {
     try {
       if (canWrite) removeIfExists(changesPath);
@@ -93,7 +94,7 @@ export function explainSnapshot({
       // nothing more to do
     }
     const message = String(err?.message ?? err).split('\n')[0];
-    return { changesPath: null, explanation: null, doc: null, warning: `could not explain what changed: ${message}` };
+    return { changesPath: null, explanation: null, lines: [], doc: null, warning: `could not explain what changed: ${message}` };
   }
 }
 

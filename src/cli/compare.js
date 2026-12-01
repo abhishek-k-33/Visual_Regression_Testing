@@ -4,7 +4,8 @@ import path from 'node:path';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
 import { snapshotFiles } from './naming.js';
-import { promoteStylesSidecar } from './styles/sidecar.js';
+import { promoteStylesSidecar, stylesPathFor, fitsFileName, removeIfExists } from './styles/sidecar.js';
+import { explainSnapshot } from './explain/snapshot.js';
 
 /** pixelmatch per-pixel colour sensitivity (0 = exact, 1 = lenient) used by default. */
 export const DEFAULT_PIXELMATCH_THRESHOLD = 0.1;
@@ -115,6 +116,10 @@ export function sha256(buffer) {
  * @param {boolean} [options.createMissingBaselines=true] - When false (strict/CI mode), a missing
  *   baseline is reported as MISSING_BASELINE instead of being created from the current screenshot
  * @param {string|null} [snapshot.stylesPath] - The screenshot's styles sidecar, if capture wrote one
+ * @param {{ enabled: boolean, timeoutMs?: number }} [options.explain] - "What changed": when given,
+ *   a DIFF gets <name>.changes.json next to the screenshot (see explain/snapshot.js), and the
+ *   result changesPath, explanation (the --json summary), explainLines (for the terminal) and
+ *   explainWarning (set when explaining failed). Never changes the status.
  * @returns {object} Snapshot comparison record. baselineSnapshotPath is a per-run copy of the
  *   compared baseline; baselineSha256 lets approval detect that the shared baseline moved on.
  *   stylesPath / baselineStylesPath are the sidecars of the screenshot and of that baseline copy
@@ -141,6 +146,16 @@ export function compareSnapshot(snapshot, options) {
   // changing as later runs are approved; the run's own record must not.
   // Kept in a subfolder so it can't collide with another viewport's screenshot.
   const baselineSnapshotPath = path.join(diffDir, 'baselines', filename);
+  // "What changed" of a DIFF, next to the screenshot. Any older one (a reused run id) goes
+  // first: only this comparison may leave one.
+  const changesPath = path.join(path.dirname(currentPath), files.changes);
+  // Best effort: "what changed" must never fail a comparison (explainSnapshot reports it).
+  try {
+    if (fitsFileName(changesPath)) removeIfExists(changesPath);
+  } catch {
+    // e.g. a directory in the way: explaining a DIFF then fails with a warning
+  }
+  const noExplanation = { changesPath: null, explanation: null, explainLines: [], explainWarning: null };
 
   // No baseline yet: either adopt the current screenshot (local first run) or,
   // in strict mode, fail so CI can never "pass" by comparing a page to itself.
@@ -167,7 +182,8 @@ export function compareSnapshot(snapshot, options) {
       totalPixels: 0,
       mismatchPercentage: 0,
       status: createBaseline ? 'NEW_BASELINE' : 'MISSING_BASELINE',
-      dimensions: null
+      dimensions: null,
+      ...noExplanation
     };
   }
 
@@ -192,6 +208,23 @@ export function compareSnapshot(snapshot, options) {
   const isMatch = comparison.mismatchedPixels === 0 || comparison.mismatchPercentage <= allowedPercentage;
   const status = isMatch ? 'MATCH' : 'DIFF';
 
+  let explained = noExplanation;
+  if (status === 'DIFF' && options.explain) {
+    // The decoded diff image is used here and dropped: it is not part of the result.
+    const out = explainSnapshot({
+      diffImage: comparison.diffPng,
+      dimensions: comparison.dimensions,
+      changesPath,
+      stylesPath,
+      currentSha256: sha256(currentBuffer),
+      // The run's copy (checked against this baseline when it was made), else the shared one.
+      baselineStylesPaths: [baselineStylesPath, fitsFileName(stylesPathFor(baselinePath)) ? stylesPathFor(baselinePath) : null],
+      baselineSha256,
+      explain: options.explain
+    });
+    explained = { changesPath: out.changesPath, explanation: out.explanation, explainLines: out.lines, explainWarning: out.warning };
+  }
+
   return {
     route,
     viewport,
@@ -206,6 +239,7 @@ export function compareSnapshot(snapshot, options) {
     totalPixels: comparison.totalPixels,
     mismatchPercentage: comparison.mismatchPercentage,
     status,
-    dimensions: comparison.dimensions
+    dimensions: comparison.dimensions,
+    ...explained
   };
 }

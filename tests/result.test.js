@@ -150,8 +150,17 @@ describe('buildResult', () => {
     expect(r.snapshots).toEqual([{
       route: '/', viewport: 'v-DIFF', status: 'DIFF', mismatch_percentage: 3.5,
       current: 'storage/runs/r1/index-v-DIFF.png', baseline: 'storage/baselines/index-v-DIFF.png',
-      baseline_snapshot: null, diff: 'storage/runs/r1/index-v-DIFF-diff.png'
+      baseline_snapshot: null, diff: 'storage/runs/r1/index-v-DIFF-diff.png', explanation: null
     }]);
+  });
+
+  it('explanation: the "what changed" summary of a DIFF, copied field by field and sanitised (since 1.1.0)', () => {
+    const explanation = { status: 'partial', unavailable_reason: null, regions: 3, headline: 'a.btn: color\u001b[2J', extra: 'dropped' };
+    const r = buildResult({ results: [snap('DIFF', { explanation }), snap('MATCH')], cwd });
+    expect(r.snapshots[0].explanation).toEqual({ status: 'partial', unavailable_reason: null, regions: 3, headline: 'a.btn: color\\u{1B}[2J' });
+    expect(r.snapshots[1].explanation).toBeNull();
+    const unavailable = buildResult({ results: [snap('DIFF', { explanation: { status: 'unavailable', unavailable_reason: 'no-baseline-styles', regions: 1, headline: null } })], cwd });
+    expect(unavailable.snapshots[0].explanation).toEqual({ status: 'unavailable', unavailable_reason: 'no-baseline-styles', regions: 1, headline: null });
   });
 
   it('records the run-scoped baseline copy next to the shared baseline', () => {
