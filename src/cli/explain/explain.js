@@ -539,17 +539,43 @@ export function serializeChanges(doc) {
   return `${text}\n`;
 }
 
+/** Bytes an entry adds inside its region's `changes` array (as serializeChanges indents it). */
+function entryBytes(change) {
+  const text = JSON.stringify(change, null, 2).replace(SPREAD_NUMBERS, (_, list) => `[${list.replace(/\n\s*/g, ' ')}]`);
+  const lines = text.split('\n').length;
+  return Buffer.byteLength(text) + lines * 8 + 2; // 8 spaces of indentation per line, ",\n"
+}
+
+/** Bytes a region adds to `regions` (indented 4). */
+function regionBytes(region) {
+  const text = JSON.stringify(region, null, 2).replace(SPREAD_NUMBERS, (_, list) => `[${list.replace(/\n\s*/g, ' ')}]`);
+  return Buffer.byteLength(text) + text.split('\n').length * 4 + 2;
+}
+
 /**
- * Makes the serialised document fit in maxBytes: first every entry keeps at most 5
- * properties, then entries are dropped from the end of the fullest region (counted in
- * its `more`), then whole regions from the end (regions_truncated). The status is
- * recomputed from what is left.
+ * Makes the serialised document fit in maxBytes, losing as little as possible: first every
+ * entry keeps at most 5 properties, then entries are dropped from the end of the fullest
+ * region (counted in its `more`), then whole regions from the end (regions_truncated).
+ * The status is recomputed from what is left.
  *
+ * Bounded: the bytes of each entry are computed once and the removals are planned from
+ * them; a final serialisation confirms the size (only an estimate that came out short
+ * costs another round). The deadline is checked as it goes.
+ *
+ * @param {object} doc
+ * @param {number} [maxBytes]
+ * @param {{ deadline?: number, now?: () => number, timeoutMs?: number, stats?: object }} [options]
  * @returns {{ doc: object, text: string }}
  */
-export function fitChanges(doc, maxBytes = CHANGES_LIMITS.maxBytes) {
-  let text = serializeChanges(doc);
-  if (Buffer.byteLength(text) <= maxBytes) return { doc, text };
+export function fitChanges(doc, maxBytes = CHANGES_LIMITS.maxBytes, { deadline = Infinity, now = Date.now, timeoutMs, stats = null } = {}) {
+  const serialize = (d) => {
+    if (stats) stats.serializations = (stats.serializations || 0) + 1;
+    if (now() > deadline) throw new ExplainTimeoutError(timeoutMs);
+    return serializeChanges(d);
+  };
+  let text = serialize(doc);
+  let size = Buffer.byteLength(text);
+  if (size <= maxBytes) return { doc, text };
   const fitted = structuredClone(doc);
   for (const region of fitted.regions) {
     for (const change of region.changes) {
@@ -559,20 +585,36 @@ export function fitChanges(doc, maxBytes = CHANGES_LIMITS.maxBytes) {
       }
     }
   }
-  text = serializeChanges(fitted);
-  while (Buffer.byteLength(text) > maxBytes) {
-    const fullest = fitted.regions.reduce((a, r) => (r.changes.length > (a?.changes.length ?? 1) ? r : a), null);
-    if (fullest) {
-      fullest.changes.pop();
-      fullest.more += 1;
-    } else if (fitted.regions.length > 0) {
-      fitted.regions.pop();
-      fitted.regions_truncated = true;
-    } else {
-      throw new Error('the changes document cannot be made small enough');
+  text = serialize(fitted);
+  size = Buffer.byteLength(text);
+
+  while (size > maxBytes) {
+    const costs = fitted.regions.map((r) => r.changes.map(entryBytes));
+    let estimate = size;
+    while (estimate > maxBytes) {
+      let fullest = -1;
+      fitted.regions.forEach((r, i) => {
+        if (r.changes.length > 1 && (fullest === -1 || r.changes.length > fitted.regions[fullest].changes.length)) fullest = i;
+      });
+      if (fullest !== -1) {
+        const region = fitted.regions[fullest];
+        region.changes.pop();
+        estimate -= costs[fullest].pop();
+        region.more += 1;
+      } else if (fitted.regions.length > 0) {
+        estimate -= regionBytes(fitted.regions.pop());
+        costs.pop();
+        fitted.regions_truncated = true;
+      } else {
+        throw new Error('the changes document cannot be made small enough');
+      }
     }
-    text = serializeChanges(fitted);
+    // The status follows what is left (and is part of the size).
+    if (fitted.status !== 'unavailable') fitted.status = statusOf(fitted);
+    // The estimate is close but not exact (the separators around the last entry): when it
+    // came out short, the next round removes more, from the exact size.
+    text = serialize(fitted);
+    size = Buffer.byteLength(text);
   }
-  if (fitted.status !== 'unavailable') fitted.status = statusOf(fitted);
-  return { doc: fitted, text: serializeChanges(fitted) };
+  return { doc: fitted, text };
 }

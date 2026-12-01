@@ -81,7 +81,7 @@ export function explainSnapshot({
       regions: found, baseline, current, image, unavailableReason: reason,
       deadline: started + timeoutMs, timeoutMs, now
     });
-    const { doc: fitted, text } = fitChanges(doc);
+    const { doc: fitted, text } = fitChanges(doc, undefined, { deadline: started + timeoutMs, now, timeoutMs });
     validateChanges(fitted); // our own output, checked before it is written
     let written = null;
     if (canWrite) {
