@@ -218,6 +218,13 @@ describe('Reporter Module (Phase 5)', () => {
       expect(markdown).toContain('| Status | Route | Viewport | Mismatch | Details |\n| :--- | :--- | :--- | :--- | :--- |');
       expect(markdown).not.toContain('What changed');
     });
+
+    it('is left out when no row has a headline, e.g. baselines without sidecars after upgrading (review #6)', () => {
+      const unavailable = (route) => diff({ route, explanation: { status: 'unavailable', unavailable_reason: 'no-baseline-styles', regions: 2, headline: null } });
+      const markdown = generateSummaryMarkdown({ ...base, results: [unavailable('/'), unavailable('/b')] });
+      expect(markdown).toContain('| Status | Route | Viewport | Mismatch | Details |\n| :--- | :--- | :--- | :--- | :--- |');
+      expect(markdown).not.toMatch(/What changed|not available/);
+    });
   });
 
   describe('writeSummaryReport', () => {
