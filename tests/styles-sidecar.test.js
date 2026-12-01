@@ -313,6 +313,14 @@ describe('sidecar files', () => {
       expect(fs.existsSync(stylesPathFor(to()))).toBe(false);
     });
 
+    it('with explain off ({ enabled: false }) copies nothing, even a valid sidecar, and removes the destination\'s', () => {
+      fs.writeFileSync(stylesPathFor(from()), serializeStyles(sampleDoc()));
+      fs.writeFileSync(stylesPathFor(to()), 'OLD');
+      expect(promoteStylesSidecar(from(), to(), { enabled: false })).toBeNull();
+      expect(fs.existsSync(stylesPathFor(to()))).toBe(false);
+      expect(fs.existsSync(stylesPathFor(from()))).toBe(true); // the source is not touched
+    });
+
     it('works when there is nothing on either side', () => {
       expect(promoteStylesSidecar(from(), to())).toBeNull();
       expect(fs.readdirSync(path.dirname(to()))).toEqual(['index-d.png']);

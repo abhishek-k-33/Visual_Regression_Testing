@@ -115,7 +115,8 @@ describe('visual-ci test explains the demo regression (real Chromium)', () => {
       const result = JSON.parse(fs.readFileSync(path.join(workDir, 'off.json'), 'utf8'));
       expect(result.snapshots[0]).toMatchObject({ status: 'DIFF', explanation: null });
       const manifest = JSON.parse(fs.readFileSync(path.join(runDir('regressed_off'), 'run.json'), 'utf8'));
-      expect(manifest.snapshots[0]).toMatchObject({ changes: null, changes_sha256: null, styles: null });
+      expect(manifest.snapshots[0]).toMatchObject({ changes: null, changes_sha256: null, styles: null, baseline_styles: null, baseline_styles_sha256: null });
+      expect(fs.existsSync(path.join(runDir('regressed_off'), 'baselines', 'index-desktop.styles.json'))).toBe(false);
       expect(fs.readFileSync(path.join(runDir('regressed_off'), 'summary.md'), 'utf8')).not.toContain('What changed');
     } finally {
       writeConfig();

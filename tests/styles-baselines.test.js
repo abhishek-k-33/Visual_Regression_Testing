@@ -56,7 +56,7 @@ describe('compareSnapshot and styles sidecars', () => {
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
   /** Writes the current screenshot (and optionally its sidecar), then compares it. */
-  function compare(png, { styles = true, strict = false } = {}) {
+  function compare(png, { styles = true, strict = false, explain } = {}) {
     const current = path.join(runDir, 'index-desktop.png');
     fs.writeFileSync(current, png);
     let stylesPath = null;
@@ -64,7 +64,7 @@ describe('compareSnapshot and styles sidecars', () => {
       stylesPath = path.join(runDir, 'index-desktop.styles.json');
       fs.writeFileSync(stylesPath, sidecarFor(png, 'current'));
     }
-    return compareSnapshot({ route: '/', viewport: 'desktop', filepath: current, stylesPath }, { baselinesDir, diffDir: runDir, createMissingBaselines: !strict });
+    return compareSnapshot({ route: '/', viewport: 'desktop', filepath: current, stylesPath }, { baselinesDir, diffDir: runDir, createMissingBaselines: !strict, explain });
   }
 
   it('NEW_BASELINE promotes the screenshot\'s sidecar with it', () => {
@@ -90,6 +90,29 @@ describe('compareSnapshot and styles sidecars', () => {
     expect(fs.existsSync(baselineStyles())).toBe(false);
     expect(r.baselineStylesPath).toBeNull();
     expect(r.stylesPath).not.toBeNull();
+  });
+
+  it('explain off: a valid baseline sidecar is not copied into the run (it carries page text), and an older copy goes', () => {
+    fs.mkdirSync(baselinesDir, { recursive: true });
+    fs.writeFileSync(baselinePng(), BLUE);
+    fs.writeFileSync(baselineStyles(), sidecarFor(BLUE, 'baseline'));
+    fs.mkdirSync(path.dirname(perRunStyles()), { recursive: true });
+    fs.writeFileSync(perRunStyles(), 'LEFT OVER');
+    const r = compare(RED, { styles: false, explain: { enabled: false } });
+    expect(r.status).toBe('DIFF');
+    expect(r.baselineStylesPath).toBeNull();
+    expect(fs.existsSync(perRunStyles())).toBe(false);
+    expect(fs.readdirSync(path.join(runDir, 'baselines'))).toEqual(['index-desktop.png']);
+    expect(fs.readFileSync(baselineStyles(), 'utf8')).toBe(sidecarFor(BLUE, 'baseline')); // compare never changes the baseline
+  });
+
+  it('explain off: NEW_BASELINE promotes no sidecar, even one lying next to the screenshot, and removes a stale one', () => {
+    fs.mkdirSync(baselinesDir, { recursive: true });
+    fs.writeFileSync(baselineStyles(), sidecarFor(BLUE)); // left behind
+    const r = compare(RED, { explain: { enabled: false } }); // a valid sidecar of RED next to it
+    expect(r.status).toBe('NEW_BASELINE');
+    expect(fs.existsSync(baselineStyles())).toBe(false);
+    expect(r.baselineStylesPath).toBeNull();
   });
 
   it('copies a valid baseline sidecar next to the per-run baseline copy', () => {
@@ -191,6 +214,22 @@ describe('the CLI and styles sidecars (real Chromium)', () => {
     const current = JSON.parse(fs.readFileSync(path.join(runDir('run_diff'), s.styles), 'utf8'));
     const body = current.elements.find((e) => e.tag === 'body');
     expect(current.styles[body.s][current.props.indexOf('background-color')]).toBe('rgb(255, 0, 0)');
+  }, 60000);
+
+  it('explain off against a baseline with a valid sidecar: no styles in the run folder, baseline_styles null', async () => {
+    expect(fs.existsSync(baselineStyles())).toBe(true); // from the --update-baselines test above
+    writeConfig({ explain: false });
+    try {
+      const { code } = await runCli(['-r', 'run_off_compare']);
+      expect(code).toBe(1);
+      const s = manifestOf('run_off_compare').snapshots[0];
+      expect(s).toMatchObject({ status: 'DIFF', styles: null, baseline_styles: null, baseline_styles_sha256: null, changes: null });
+      const all = fs.readdirSync(runDir('run_off_compare'), { recursive: true });
+      expect(all.filter((f) => String(f).endsWith('.json')).sort()).toEqual(['run.json']);
+      expect(fs.existsSync(baselineStyles())).toBe(true); // compare never changes the baseline
+    } finally {
+      writeConfig();
+    }
   }, 60000);
 
   it('--update-baselines with explain disabled removes the now stale baseline sidecar', async () => {
