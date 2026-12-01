@@ -129,12 +129,16 @@ describe('compareSnapshot: what changed', () => {
     fs.writeFileSync(changes(), 'LEFT OVER');
     const off = run({ explain: { enabled: false, timeoutMs: 5000 } });
     expect(off.status).toBe('DIFF');
-    expect(off).toMatchObject({ changesPath: null, explanation: null, explainLines: [], explainWarning: null });
+    expect(off).toMatchObject({ changesPath: null, explanation: null, explainLines: [], explainWarning: null, baselineStylesPath: null });
     expect(fs.existsSync(changes())).toBe(false);
+    expect(fs.existsSync(path.join(runDir, 'baselines', 'index-desktop.styles.json'))).toBe(false); // no page text in the run
     const diffBytes = fs.readFileSync(off.diffPath);
     fs.rmSync(changes(), { force: true });
     const plain = compareSnapshot({ route: '/', viewport: 'desktop', filepath: current(), stylesPath: currentStyles() }, { baselinesDir, diffDir: runDir });
-    expect(off).toEqual(plain);
+    // The same comparison, except that without the explain option (an older caller) the
+    // baseline's sidecar is still copied into the run.
+    expect(off).toEqual({ ...plain, baselineStylesPath: null });
+    expect(plain.baselineStylesPath).toBe(path.join(runDir, 'baselines', 'index-desktop.styles.json'));
     expect(fs.readFileSync(plain.diffPath)).toEqual(diffBytes);
   });
 

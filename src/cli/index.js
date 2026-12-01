@@ -276,7 +276,7 @@ program
           fs.copyFileSync(snap.filepath, baselinePath);
           const baselineSha256 = sha256(fs.readFileSync(baselinePath));
           // Same rule as compare's NEW_BASELINE: the sidecar follows, or a stale one goes.
-          const promotedStyles = promoteStylesSidecar(snap.filepath, baselinePath, { pngSha256: baselineSha256 });
+          const promotedStyles = promoteStylesSidecar(snap.filepath, baselinePath, { pngSha256: baselineSha256, enabled: config.explain.enabled });
           // No comparison, so no "what changed": not even one left by an earlier run with this id.
           const staleChanges = path.join(path.dirname(snap.filepath), snapshotFiles(snap.route, snap.viewport).changes);
           try {

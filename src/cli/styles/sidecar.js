@@ -215,15 +215,24 @@ export function readStylesSidecar(file, { pngSha256 } = {}) {
  * toPng; otherwise any sidecar already at the destination is removed, since it would
  * describe the old image.
  *
+ * With explain off (enabled: false) nothing is copied, even a valid sidecar: it holds page
+ * text, and the run folder travels as a CI artifact. The destination's sidecar is removed
+ * all the same (it would describe the old image, or carry data the user turned off).
+ *
  * @param {string} fromPng - The PNG that was promoted
  * @param {string} toPng - Where it was copied to
- * @param {{ pngSha256?: string }} [options] - Hash of that PNG (computed when omitted)
+ * @param {{ pngSha256?: string, enabled?: boolean }} [options] - Hash of that PNG (computed
+ *   when omitted); enabled: explain.enabled (default true)
  * @returns {string|null} The destination sidecar, or null when there is none now
  */
-export function promoteStylesSidecar(fromPng, toPng, { pngSha256 } = {}) {
+export function promoteStylesSidecar(fromPng, toPng, { pngSha256, enabled = true } = {}) {
   const source = stylesPathFor(fromPng);
   const target = stylesPathFor(toPng);
   if (!fitsFileName(target)) return null; // can't exist: nothing to copy or remove
+  if (!enabled) {
+    removeIfExists(target);
+    return null;
+  }
   const expected = pngSha256 || sha256(fs.readFileSync(toPng));
   const read = readStylesSidecar(source, { pngSha256: expected });
   if (!read.available) {

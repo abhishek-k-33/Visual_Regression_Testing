@@ -119,7 +119,8 @@ export function sha256(buffer) {
  * @param {{ enabled: boolean, timeoutMs?: number }} [options.explain] - "What changed": when given,
  *   a DIFF gets <name>.changes.json next to the screenshot (see explain/snapshot.js), and the
  *   result changesPath, explanation (the --json summary), explainLines (for the terminal) and
- *   explainWarning (set when explaining failed). Never changes the status.
+ *   explainWarning (set when explaining failed). Never changes the status. With enabled false, no
+ *   styles sidecar is copied into the run or promoted to a baseline (stale ones are removed).
  * @returns {object} Snapshot comparison record. baselineSnapshotPath is a per-run copy of the
  *   compared baseline; baselineSha256 lets approval detect that the shared baseline moved on.
  *   stylesPath / baselineStylesPath are the sidecars of the screenshot and of that baseline copy
@@ -156,6 +157,9 @@ export function compareSnapshot(snapshot, options) {
     // e.g. a directory in the way: explaining a DIFF then fails with a warning
   }
   const noExplanation = { changesPath: null, explanation: null, explainLines: [], explainWarning: null };
+  // explain off: no sidecar is copied into the run or promoted to a baseline (page text
+  // must not travel in the CI artifact). Without the option (older callers): as before.
+  const stylesEnabled = options.explain?.enabled !== false;
 
   // No baseline yet: either adopt the current screenshot (local first run) or,
   // in strict mode, fail so CI can never "pass" by comparing a page to itself.
@@ -165,7 +169,7 @@ export function compareSnapshot(snapshot, options) {
     let promotedStyles = null;
     if (createBaseline) {
       fs.copyFileSync(currentPath, baselinePath);
-      promotedStyles = promoteStylesSidecar(currentPath, baselinePath, { pngSha256: currentSha256 });
+      promotedStyles = promoteStylesSidecar(currentPath, baselinePath, { pngSha256: currentSha256, enabled: stylesEnabled });
     }
     return {
       // NEW_BASELINE: the baseline *is* this run's screenshot. MISSING: there is none.
@@ -195,7 +199,7 @@ export function compareSnapshot(snapshot, options) {
   // The baseline's sidecar goes with the copy, only when it is valid and describes
   // exactly this baseline (an older baseline, or one captured before sidecars existed,
   // has none: "what changed" is then unavailable for this snapshot).
-  const baselineStylesPath = promoteStylesSidecar(baselinePath, baselineSnapshotPath, { pngSha256: baselineSha256 });
+  const baselineStylesPath = promoteStylesSidecar(baselinePath, baselineSnapshotPath, { pngSha256: baselineSha256, enabled: stylesEnabled });
   const currentBuffer = fs.readFileSync(currentPath);
 
   const comparison = compareImages(baselineBuffer, currentBuffer, {
