@@ -11,7 +11,9 @@ import {
   PENDING_STATUSES
 } from './db.js';
 import { getStorageRoot, isInside } from './paths.js';
-import { getRouteSlug, getSnapshotFilename } from '../cli/naming.js';
+import { getRouteSlug, getSnapshotFilename, snapshotFiles } from '../cli/naming.js';
+import { readChangesFile } from '../cli/explain/snapshot.js';
+import { whatChangedPanel } from './whatChanged.js';
 
 // Data shaping for the server-rendered views, kept out of the routes so the same
 // models can feed other renderers (e.g. a static build). Image URLs are app-relative
@@ -27,6 +29,18 @@ export function knownStorageTail(parts) {
 }
 
 /**
+ * The path of a stored file relative to the storage root, as segments: directly when it
+ * is under the root, else its trailing runs/... or baselines/... part (recorded under
+ * another root, e.g. /app/storage inside Docker, viewed on the host). Null otherwise.
+ */
+function storageSegments(filePath, storageRoot) {
+  if (!filePath) return null;
+  const rel = path.relative(storageRoot, path.resolve(filePath));
+  if (rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) return rel.split(path.sep);
+  return knownStorageTail(String(filePath).split(/[\\/]/));
+}
+
+/**
  * Maps a stored file path to its "/storage/..." URL, relative to the storage root.
  * (Searching the path for "/storage/" broke with a custom storageDir, or when the
  * project itself lives under a folder named "storage".)
@@ -36,18 +50,26 @@ export function knownStorageTail(parts) {
  * @returns {string|null} "/storage/<encoded segments>", or null when it can't be served
  */
 export function toWebUrl(filePath, storageRoot = getStorageRoot()) {
-  if (!filePath) return null;
-  let segments;
-  const rel = path.relative(storageRoot, path.resolve(filePath));
-  if (rel && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) {
-    segments = rel.split(path.sep);
-  } else {
-    // Recorded under another root (e.g. /app/storage inside Docker, viewed on the
-    // host): keep the trailing runs/... or baselines/... part. The /storage
-    // middleware still allowlists whatever this produces.
-    segments = knownStorageTail(filePath.split(/[\\/]/));
-  }
+  // Recorded under another root: the /storage middleware still allowlists the result.
+  const segments = storageSegments(filePath, storageRoot);
   return segments ? `/storage/${segments.map(encodeURIComponent).join('/')}` : null;
+}
+
+/**
+ * Where a stored file is on this machine: the same rule as toWebUrl (so a path recorded
+ * inside Docker, /app/storage/runs/..., resolves under the host's storage root), as an
+ * absolute path strictly inside `storageRoot`. Null for paths it can't place, or with an
+ * empty, "." or ".." segment. Lexical only: callers that read the file check symlinks.
+ *
+ * @param {string|null} filePath - Path recorded in the database
+ * @param {string} [storageRoot]
+ * @returns {string|null}
+ */
+export function resolveStorageFile(filePath, storageRoot = getStorageRoot()) {
+  const segments = storageSegments(filePath, storageRoot);
+  if (!segments || segments.some((s) => s === '' || s === '.' || s === '..')) return null;
+  const file = path.join(storageRoot, ...segments);
+  return isInside(file, storageRoot) ? file : null;
 }
 
 /**
@@ -137,13 +159,18 @@ export function runDetailModel({ db, runId, storageRoot = getStorageRoot() }) {
   const run = getTestRunById(runId, db);
   if (!run) return null;
   const imported = Boolean(run.imported_at);
-  const snapshots = getSnapshotsByRunId(runId, db).map((s) => ({
-    ...snapshotViewModel(s, storageRoot),
-    historyUrl: historyPath(s.route, s.viewport),
-    // Imported runs were compared against CI's baseline; approval is refused unless the
-    // local one is still identical, so say so up front instead of failing on click.
-    baselineStale: imported && PENDING_STATUSES.includes(s.status) && localBaselineIsStale(s, storageRoot)
-  }));
+  const snapshots = getSnapshotsByRunId(runId, db).map((s) => {
+    const whatChanged = snapshotWhatChanged(s, storageRoot);
+    return {
+      ...snapshotViewModel(s, storageRoot),
+      historyUrl: historyPath(s.route, s.viewport),
+      // Imported runs were compared against CI's baseline; approval is refused unless the
+      // local one is still identical, so say so up front instead of failing on click.
+      baselineStale: imported && PENDING_STATUSES.includes(s.status) && localBaselineIsStale(s, storageRoot),
+      whatChanged,
+      whatChangedPanel: whatChangedPanel(whatChanged)
+    };
+  });
   return {
     title: `Run Details: ${run.id}`,
     run: { ...run, createdAtIso: sqliteUtcToIso(run.created_at), importedAtIso: sqliteUtcToIso(run.imported_at) },
@@ -153,6 +180,85 @@ export function runDetailModel({ db, runId, storageRoot = getStorageRoot() }) {
     // Pending snapshots that can't be approved here (see baselineStale)
     stalePendingCount: snapshots.filter((s) => s.baselineStale).length
   };
+}
+
+// ─── What changed (<name>.changes.json, since 1.1.0) ─────────────────────────
+
+const NONE = Object.freeze({ status: 'none', reason: null, doc: null });
+const CHANGES_NAME = /^[A-Za-z0-9_-]+\.changes\.json$/;
+
+// Read results keyed by path and invalidated by dev/inode/size/mtime/ctime (as the hash
+// cache below), so the run page doesn't re-read and re-validate unchanged files on every
+// request. Small: one entry per DIFF snapshot recently viewed.
+const changesCache = new Map();
+export const CHANGES_CACHE_MAX = 256;
+
+/**
+ * The "what changed" state of one changes.json: { status, reason, doc }, where status is
+ * the document's ('explained', 'partial', 'unexplained', 'unavailable' with its reason),
+ * 'none' when there is no file, or 'unavailable' with reason 'unreadable' when it is
+ * refused (a symlink, over 256 KB, not JSON, not a valid visual-ci-changes v1 document:
+ * readChangesFile, lenient about unknown keys). Never throws. The returned object is
+ * shared with the cache: don't change it.
+ *
+ * @param {string} file - Absolute path
+ */
+export function readWhatChanged(file) {
+  let st;
+  try {
+    st = fs.lstatSync(file);
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return NONE;
+    return { status: 'unavailable', reason: 'unreadable', doc: null };
+  }
+  const key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.isSymbolicLink()}`;
+  const hit = changesCache.get(file);
+  if (hit && hit.key === key) {
+    changesCache.delete(file); // most recently used last
+    changesCache.set(file, hit);
+    return hit.value;
+  }
+  let value;
+  try {
+    const doc = readChangesFile(file);
+    value = Object.freeze({ status: doc.status, reason: doc.unavailable_reason ?? null, doc });
+  } catch (err) {
+    if (err.code === 'ENOENT') return NONE;
+    value = Object.freeze({ status: 'unavailable', reason: 'unreadable', doc: null });
+  }
+  changesCache.delete(file);
+  while (changesCache.size >= CHANGES_CACHE_MAX) changesCache.delete(changesCache.keys().next().value);
+  changesCache.set(file, { key, value });
+  return value;
+}
+
+/** For tests: how many read results are cached, and whether `file` is one of them. */
+export function whatChangedCacheInfo(file) {
+  return { size: changesCache.size, has: file ? changesCache.has(file) : undefined };
+}
+
+/**
+ * snap.whatChanged for a snapshot row: only DIFF rows have one. The file is the
+ * changes.json snapshotFiles() names for the row's route and viewport, in the folder of its
+ * current screenshot (which must itself have that name), under runs/ of this storage root.
+ * Names stored in the database are never used to build the path.
+ */
+export function snapshotWhatChanged(row, storageRoot = getStorageRoot()) {
+  if (row.status !== 'DIFF') return NONE;
+  const current = resolveStorageFile(row.current_path, storageRoot);
+  if (!current) return NONE;
+  const runsDir = path.join(storageRoot, 'runs');
+  const files = snapshotFiles(row.route, String(row.viewport));
+  if (!CHANGES_NAME.test(files.changes) || path.basename(current) !== files.png) return NONE;
+  const dir = path.dirname(current);
+  if (!isInside(dir, runsDir)) return NONE;
+  // The run folder itself must really be inside runs/ (not a symlink out of the storage).
+  try {
+    if (!isInside(fs.realpathSync(dir), fs.realpathSync(runsDir))) return { status: 'unavailable', reason: 'unreadable', doc: null };
+  } catch {
+    return NONE; // no such folder
+  }
+  return readWhatChanged(path.join(dir, files.changes));
 }
 
 // Baseline/screenshot hashes for the run page, keyed by path and invalidated by
