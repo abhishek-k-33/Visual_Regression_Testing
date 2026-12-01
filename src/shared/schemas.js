@@ -153,10 +153,10 @@ export const CHANGE_HINTS = Object.freeze(['image', 'canvas', 'font-or-rendering
 const CHANGE_REASONS = ['no-baseline-styles', 'no-current-styles', 'baseline-styles-mismatch'];
 const CAUSE_KINDS = ['text', 'added'];
 
-/** These keys (`optional` ones may be missing), and no others. */
-function checkKeys(v, where, keys, optional = []) {
+/** These keys (`optional` ones may be missing), and (when strict) no others. */
+function checkKeysStrictly(v, where, keys, optional = [], strict = true) {
   if (!isPlainObject(v)) fail(`${where} must be an object.`);
-  for (const key of Object.keys(v)) if (!keys.includes(key) && !optional.includes(key)) fail(`${where} has an unknown key "${key}".`);
+  if (strict) for (const key of Object.keys(v)) if (!keys.includes(key) && !optional.includes(key)) fail(`${where} has an unknown key "${key}".`);
   for (const key of keys) if (!Object.hasOwn(v, key)) fail(`${where}.${key} is missing.`);
 }
 
@@ -173,9 +173,9 @@ const checkNullableText = (v, where) => {
   if (v !== null) checkText(v, where, CHANGES_LIMITS.maxString);
 };
 
-function checkChange(ch, at) {
+function checkChange(ch, at, keysOf) {
   const M = CHANGES_LIMITS;
-  checkKeys(ch, at, ['kind', 'selector', 'tag', 'props', 'props_more', 'text', 'box', 'move', 'cause', 'hint']);
+  keysOf(ch, at, ['kind', 'selector', 'tag', 'props', 'props_more', 'text', 'box', 'move', 'cause', 'hint']);
   if (!CHANGE_KINDS.includes(ch.kind)) fail(`${at}.kind must be one of ${CHANGE_KINDS.join(', ')}.`);
   if (ch.selector === null || ch.tag === null) {
     // Only an unexplained region with no element in it has no selector.
@@ -186,7 +186,7 @@ function checkChange(ch, at) {
   }
   if (!Array.isArray(ch.props) || ch.props.length > M.maxProps) fail(`${at}.props must be an array of at most ${M.maxProps} entries.`);
   ch.props.forEach((p, j) => {
-    checkKeys(p, `${at}.props[${j}]`, ['name', 'from', 'to']);
+    keysOf(p, `${at}.props[${j}]`, ['name', 'from', 'to']);
     if (typeof p.name !== 'string' || !PROP_NAME.test(p.name)) fail(`${at}.props[${j}].name is not a CSS property name.`);
     checkText(p.from, `${at}.props[${j}].from`, M.maxString);
     checkText(p.to, `${at}.props[${j}].to`, M.maxString);
@@ -194,28 +194,28 @@ function checkChange(ch, at) {
   if ((ch.kind === 'style') !== (ch.props.length > 0)) fail(`${at}: props are listed exactly for a style entry.`);
   checkInt(ch.props_more, `${at}.props_more`, 0, M.maxCount);
   if (ch.text !== null) {
-    checkKeys(ch.text, `${at}.text`, ['from', 'to']);
+    keysOf(ch.text, `${at}.text`, ['from', 'to']);
     checkNullableText(ch.text.from, `${at}.text.from`);
     checkNullableText(ch.text.to, `${at}.text.to`);
   }
   if (ch.box !== null) {
-    checkKeys(ch.box, `${at}.box`, ['from', 'to']);
+    keysOf(ch.box, `${at}.box`, ['from', 'to']);
     if (ch.box.from === null && ch.box.to === null) fail(`${at}.box needs from or to.`);
     if (ch.box.from !== null) checkBox(ch.box.from, `${at}.box.from`);
     if (ch.box.to !== null) checkBox(ch.box.to, `${at}.box.to`);
   }
   if (ch.move !== null) {
-    checkKeys(ch.move, `${at}.move`, ['dx', 'dy']);
+    keysOf(ch.move, `${at}.move`, ['dx', 'dy']);
     checkNum(ch.move.dx, `${at}.move.dx`, -2 * STYLES_LIMITS.maxCoordinate, 2 * STYLES_LIMITS.maxCoordinate);
     checkNum(ch.move.dy, `${at}.move.dy`, -2 * STYLES_LIMITS.maxCoordinate, 2 * STYLES_LIMITS.maxCoordinate);
   }
   if (ch.cause !== null) {
     if (!isPlainObject(ch.cause)) fail(`${at}.cause must be an object or null.`);
     if (Object.hasOwn(ch.cause, 'kind')) {
-      checkKeys(ch.cause, `${at}.cause`, ['selector', 'kind']);
+      keysOf(ch.cause, `${at}.cause`, ['selector', 'kind']);
       if (!CAUSE_KINDS.includes(ch.cause.kind)) fail(`${at}.cause.kind must be one of ${CAUSE_KINDS.join(', ')}.`);
     } else {
-      checkKeys(ch.cause, `${at}.cause`, ['selector', 'prop', 'from', 'to']);
+      keysOf(ch.cause, `${at}.cause`, ['selector', 'prop', 'from', 'to']);
       if (typeof ch.cause.prop !== 'string' || !PROP_NAME.test(ch.cause.prop)) fail(`${at}.cause.prop is not a CSS property name.`);
       checkText(ch.cause.from, `${at}.cause.from`, M.maxString);
       checkText(ch.cause.to, `${at}.cause.to`, M.maxString);
@@ -223,6 +223,13 @@ function checkChange(ch, at) {
     checkText(ch.cause.selector, `${at}.cause.selector`, M.maxString, { allowEmpty: false });
     if (ch.move === null) fail(`${at}: a cause explains a move, so move must be set.`);
   }
+  // What each kind needs to be told (format.js relies on these).
+  const box = ch.box;
+  if (ch.kind === 'text' && ch.text === null) fail(`${at}: a text entry needs text.`);
+  if (ch.kind === 'moved' && ch.move === null) fail(`${at}: a moved entry needs move.`);
+  if (ch.kind === 'resized' && (box === null || box.from === null || box.to === null)) fail(`${at}: a resized entry needs box.from and box.to.`);
+  if (ch.kind === 'added' && (box === null || box.from !== null || box.to === null)) fail(`${at}: an added entry needs box.to (and no box.from).`);
+  if (ch.kind === 'removed' && (box === null || box.from === null || box.to !== null)) fail(`${at}: a removed entry needs box.from (and no box.to).`);
   if (ch.kind === 'unexplained') {
     if (!CHANGE_HINTS.includes(ch.hint)) fail(`${at}.hint must be one of ${CHANGE_HINTS.join(', ')}.`);
   } else if (ch.hint !== null) {
@@ -231,11 +238,16 @@ function checkChange(ch, at) {
 }
 
 /**
- * Validates a parsed visual-ci-changes v1 document, strictly: every key must be known
- * (unlike the styles sidecar, nothing optional exists yet), every string short and free
- * of unsafe characters (the same rule as the sidecars it is made from), every count and
- * list within CHANGES_LIMITS. Not checked here: the 256 KB size of the file (its
- * writer fits it, a reader checks the file size before parsing).
+ * Validates a parsed visual-ci-changes v1 document: every known key has the right type,
+ * every string is short and free of unsafe characters (the same rule as the sidecars it
+ * is made from), every count and list is within CHANGES_LIMITS, each entry has what its
+ * kind needs (text for text, move for moved, both boxes for resized...), and the status
+ * agrees with the entries. Not checked here: the 256 KB size of the file (its writer fits
+ * it, a reader checks the file size before parsing).
+ *
+ * strict (the default, for the writer's check of its own output) also refuses unknown
+ * keys. Readers pass { strict: false }: unknown keys are ignored at every level, so a later
+ * v1 writer can add optional fields.
  *
  * {
  *   schema: 'visual-ci-changes', version: 1,
@@ -259,12 +271,14 @@ function checkChange(ch, at) {
  * }
  *
  * @param {unknown} doc
+ * @param {{ strict?: boolean }} [options]
  * @returns {object} The same object
  * @throws {SchemaError}
  */
-export function validateChanges(doc) {
+export function validateChanges(doc, { strict = true } = {}) {
   const M = CHANGES_LIMITS;
   const L = STYLES_LIMITS;
+  const checkKeys = (v, where, keys, optional = []) => checkKeysStrictly(v, where, keys, optional, strict);
   checkKeys(doc, 'the changes document', ['schema', 'version', 'status', 'unavailable_reason', 'image', 'page_height_change', 'regions', 'regions_truncated', 'styles_truncated'], ['page_width_change']);
   if (doc.schema !== CHANGES_SCHEMA) fail(`schema must be "${CHANGES_SCHEMA}".`);
   if (doc.version !== CHANGES_VERSION) fail(`unsupported version (this visual-ci understands version ${CHANGES_VERSION}).`);
@@ -298,8 +312,18 @@ export function validateChanges(doc) {
       fail(`${at}.changes must be an array of at most ${M.maxChangesPerRegion} entries.`);
     }
     if (doc.status === 'unavailable' && region.changes.length > 0) fail(`${at}.changes must be empty when the status is unavailable.`);
-    region.changes.forEach((ch, j) => checkChange(ch, `${at}.changes[${j}]`));
+    region.changes.forEach((ch, j) => checkChange(ch, `${at}.changes[${j}]`, checkKeys));
+    if (doc.status !== 'unavailable' && region.changes.length === 0) fail(`${at}.changes: every region has entries unless the status is unavailable.`);
   });
+  if (doc.status !== 'unavailable') {
+    // The status the entries give (see statusOf in src/cli/explain/explain.js).
+    const explained = doc.regions.filter((r) => r.changes.some((c) => c.kind !== 'unexplained')).length;
+    let expected;
+    if (doc.regions.length === 0) expected = doc.page_height_change || doc.page_width_change ? 'partial' : 'unexplained';
+    else if (explained === doc.regions.length) expected = 'explained';
+    else expected = explained > 0 ? 'partial' : 'unexplained';
+    if (doc.status !== expected) fail(`status is "${doc.status}", but the entries make it "${expected}".`);
+  }
   if (typeof doc.regions_truncated !== 'boolean') fail('regions_truncated must be true or false.');
   if (typeof doc.styles_truncated !== 'boolean') fail('styles_truncated must be true or false.');
   return doc;

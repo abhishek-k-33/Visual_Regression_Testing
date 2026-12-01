@@ -101,14 +101,31 @@ export function explainSnapshot({
 }
 
 /**
- * The parsed, validated changes.json at `file`. Untrusted input: a symlink, anything but
- * a regular file, or a file over CHANGES_LIMITS.maxBytes is refused before it is read.
+ * The parsed, validated changes.json at `file`, for readers (the dashboard later): unknown
+ * keys are ignored (validateChanges with strict: false), so a later v1 can add fields.
+ * Untrusted input: opened with O_NOFOLLOW (a symlink is refused), checked to be a regular
+ * file of at most CHANGES_LIMITS.maxBytes on the open descriptor, and read only that far.
  *
  * @throws {Error} When it is refused, unreadable, not JSON or not valid
  */
 export function readChangesFile(file) {
-  const st = fs.lstatSync(file);
-  if (!st.isFile()) throw new Error('not a regular file');
-  if (st.size > CHANGES_LIMITS.maxBytes) throw new Error('too large');
-  return validateChanges(JSON.parse(fs.readFileSync(file, 'utf8')));
+  let fd;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch (err) {
+    if (err.code === 'ELOOP' || err.code === 'EMLINK') throw new Error('not a regular file (a symlink)');
+    throw err;
+  }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw new Error('not a regular file');
+    if (st.size > CHANGES_LIMITS.maxBytes) throw new Error('too large');
+    const buffer = Buffer.alloc(CHANGES_LIMITS.maxBytes + 1);
+    let length = 0;
+    for (let n; length < buffer.length && (n = fs.readSync(fd, buffer, length, buffer.length - length, null)) > 0;) length += n;
+    if (length > CHANGES_LIMITS.maxBytes) throw new Error('too large'); // it grew while being read
+    return validateChanges(JSON.parse(buffer.toString('utf8', 0, length)), { strict: false });
+  } finally {
+    fs.closeSync(fd);
+  }
 }
