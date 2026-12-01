@@ -83,10 +83,14 @@ export function generateSummaryMarkdown(options) {
     `| **Allowed Threshold** | ${thresholdPercent}% |`,
     '',
     '### Snapshot Breakdown',
-    '',
-    '| Status | Route | Viewport | Mismatch | Details |',
-    '| :--- | :--- | :--- | :--- | :--- |'
+    ''
   ];
+  // "What changed" (since 1.1.0): a column only when some snapshot was explained.
+  const withExplanation = results.some((r) => r.explanation);
+  lines.push(withExplanation
+    ? '| Status | Route | Viewport | Mismatch | Details | What changed |'
+    : '| Status | Route | Viewport | Mismatch | Details |');
+  lines.push(withExplanation ? '| :--- | :--- | :--- | :--- | :--- | :--- |' : '| :--- | :--- | :--- | :--- | :--- |');
 
   for (const r of results) {
     const statusCol = formatStatusBadge(r.status);
@@ -106,7 +110,14 @@ export function generateSummaryMarkdown(options) {
       detailsCol = 'No committed baseline (run with --update-baselines and commit it)';
     }
 
-    lines.push(`| ${statusCol} | ${routeCol} | ${viewportCol} | ${mismatchCol} | ${detailsCol} |`);
+    let whatCol = '';
+    if (withExplanation) {
+      // The headline quotes the page (selectors, values): a code span, like the routes.
+      const e = r.explanation;
+      const what = !e ? null : e.headline || (e.status === 'unavailable' ? `not available (${e.unavailable_reason})` : e.status);
+      whatCol = ` ${what ? mdCode(what) : '—'} |`;
+    }
+    lines.push(`| ${statusCol} | ${routeCol} | ${viewportCol} | ${mismatchCol} | ${detailsCol} |${whatCol}`);
   }
 
   lines.push('');
