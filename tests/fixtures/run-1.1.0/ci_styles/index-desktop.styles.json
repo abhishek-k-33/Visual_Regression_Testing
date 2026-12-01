@@ -1,0 +1,12 @@
+{"schema":"visual-ci-styles","version":1,"png_sha256":"61151945817926c7d4f98c96be674b91e6dd8b7b6f3b24e6a44eca3d500387fa","page":{"viewport":{"width":16,"height":12},"document":{"width":16,"height":12}},
+"props":["display","background-color","color"],
+"styles":[
+["block","rgb(200, 30, 30)","rgb(0, 0, 0)"],
+["block","rgba(0, 0, 0, 0)","rgb(0, 0, 0)"]
+],
+"elements":[
+{"p":-1,"tag":"html","sel":"html","box":[0,0,16,12],"s":1},
+{"p":0,"tag":"body","sel":"body","box":[0,0,16,12],"s":0},
+{"p":1,"tag":"h1","sel":"body > h1","box":[0,0,16,6],"s":1,"t":"Hello"}
+],
+"truncated":false}

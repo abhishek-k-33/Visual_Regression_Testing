@@ -1,0 +1,45 @@
+{
+  "schema": "visual-ci-run",
+  "version": 1,
+  "tool": {
+    "name": "visual-ci",
+    "version": "1.1.0"
+  },
+  "run": {
+    "id": "ci_styles",
+    "commit_hash": "abcdef0",
+    "commit_sha": "abcdef0123456789abcdef0123456789abcdef01",
+    "branch": "main",
+    "status": "FAILED",
+    "created_at": "2026-11-30T08:00:00.000Z",
+    "mode": "compare",
+    "strict": true,
+    "threshold_percentage": 1,
+    "pixelmatch_threshold": 0.1
+  },
+  "snapshots": [
+    {
+      "route": "/",
+      "viewport": "desktop",
+      "viewport_size": {
+        "width": 16,
+        "height": 12
+      },
+      "status": "DIFF",
+      "mismatch_percentage": 100,
+      "mismatched_pixels": 192,
+      "total_pixels": 192,
+      "current": "index-desktop.png",
+      "current_sha256": "61151945817926c7d4f98c96be674b91e6dd8b7b6f3b24e6a44eca3d500387fa",
+      "diff": "index-desktop-diff.png",
+      "diff_sha256": "8173b9a66c8daaca3e2a464856a62378228a1cd1f0c73b09450e628ca0f870ac",
+      "baseline_snapshot": "baselines/index-desktop.png",
+      "baseline": "index-desktop.png",
+      "baseline_sha256": "3c92d99de33b358dd530ad603df8fd2510ab915c8192d21c5594309a6ce3b7b6",
+      "styles": "index-desktop.styles.json",
+      "styles_sha256": "f7cba5f0923c028991d86aa9807b3738ad47f54c57cdcaf9b19d6e9d3a0879df",
+      "baseline_styles": "baselines/index-desktop.styles.json",
+      "baseline_styles_sha256": "76e0e51f374086772efd60f60b35fdd5028ee1f5bd12c149839910aea7fea107"
+    }
+  ]
+}
