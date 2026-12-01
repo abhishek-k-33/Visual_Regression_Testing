@@ -4,14 +4,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { initDb, closeDb, getTestRunById, getSnapshotsByRunId } from '../src/server/db.js';
-import { importRuns, validateManifest } from '../src/server/importRuns.js';
+// The 1.0.0 importer itself, vendored: the current one has changed since.
+import { importRuns, validateManifest } from './fixtures/importer-1.0.0/importRuns.js';
 import { writeZip, folderEntries } from './helpers/zip.js';
 
 // A run folder exactly as visual-ci 1.1.0 writes it (tests/fixtures/run-1.1.0, committed:
 // run.json with the optional styles fields, and the .styles.json sidecars next to the
 // PNGs) must still import with the 1.0.0 importer: run.json stays version 1, the
 // manifest validator ignores keys it does not know, and only run.json and *.png files
-// are staged. src/server/importRuns.js is unchanged since 1.0.0, so this is that importer.
+// are staged. The importer under test is 1.0.0's (tests/fixtures/importer-1.0.0).
 
 const FIXTURE = path.resolve('tests/fixtures/run-1.1.0');
 const RUN_DIR = path.join(FIXTURE, 'ci_styles');
