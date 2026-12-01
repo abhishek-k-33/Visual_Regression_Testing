@@ -374,6 +374,13 @@ export function explainChanges({ regions: found, baseline, current, image, unava
             break;
           }
         }
+        // Centred in a parent that grew by g: the child moves by g/2.
+        const pb = curToBase[parent];
+        const pg = up.dw === undefined ? 0 : axis === 'y' ? up.dh : up.dw;
+        if (!result && pb !== -1 && Math.abs(pg) >= EPS && near(pg / 2, target)) {
+          const i = axis === 'y' ? 3 : 2;
+          result = { selector: clip(C.el[parent].sel), prop: axis === 'y' ? 'height' : 'width', from: `${round2(B.el[pb].box[i])}px`, to: `${round2(C.el[parent].box[i])}px` };
+        }
       }
       break;
     }
@@ -459,9 +466,12 @@ export function explainChanges({ regions: found, baseline, current, image, unava
       const up = delta(parent);
       return !up || Math.abs(own.dx - up.dx) >= EPS || Math.abs(own.dy - up.dy) >= EPS;
     });
-    // Moved/resized only, while something inside changed: a consequence.
+    // Moved/resized only, while something inside changed (its style, text, or an element
+    // added or removed): a consequence. A child that only moved or resized changes
+    // nothing by itself, so it never hides its container (which may be its cause).
     const hasChangedInside = new Set();
     for (const entry of list) {
+      if (entry.change.kind === 'moved' || entry.change.kind === 'resized') continue;
       // Every ancestor of the entry's element (for a removed one: from its nearest
       // ancestor that still exists, inclusive). Ancestors above a marked one are marked.
       let a = entry.c !== -1 ? C.el[entry.c].p : currentAnchor(entry);
