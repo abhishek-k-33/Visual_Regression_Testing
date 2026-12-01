@@ -42,9 +42,27 @@ function topChanges(doc) {
   return out;
 }
 
+const family = (name) => name.replace(/^(margin|padding)-(top|right|bottom|left)$/, '$1').replace(/^border-(top|right|bottom|left)-width$/, 'border-width');
+
+/**
+ * Property names for a headline, at most 3: two or more sides of one box property are
+ * grouped (padding-left, padding-right -> padding), a single side keeps its name.
+ */
+export function propNames(change) {
+  const count = new Map();
+  for (const p of change.props) count.set(family(p.name), (count.get(family(p.name)) || 0) + 1);
+  const names = [];
+  for (const p of change.props) {
+    const name = count.get(family(p.name)) > 1 ? family(p.name) : p.name;
+    if (!names.includes(name)) names.push(name);
+  }
+  const more = names.length - 3 + (change.props_more ? 1 : 0);
+  return names.slice(0, 3).join(', ') + (more > 0 ? ` +${more}` : '');
+}
+
 function shortWhat(change) {
   switch (change.kind) {
-    case 'style': return change.props.map((p) => p.name).join(', ') + (change.props_more ? ` (+${change.props_more})` : '');
+    case 'style': return propNames(change);
     case 'text': return 'text';
     case 'resized': return 'size';
     case 'moved': return change.move ? `moved ${signed(change.move.dx)},${signed(change.move.dy)}px` : 'moved';
@@ -87,8 +105,8 @@ const quote = (text) => (text === null ? '(none)' : `"${text}"`);
 function longWhat(change) {
   switch (change.kind) {
     case 'style': {
-      const props = change.props.slice(0, 3).map((p) => `${p.name} ${p.from} -> ${p.to}`);
-      const more = change.props.length - 3 + change.props_more;
+      const props = change.props.slice(0, 2).map((p) => `${p.name} ${p.from} -> ${p.to}`);
+      const more = change.props.length - 2 + change.props_more;
       return props.join(', ') + (more > 0 ? `, +${more} more` : '') + (change.move ? `; moved ${signed(change.move.dx)},${signed(change.move.dy)}px${causeText(change.cause)}` : '');
     }
     case 'text': return `text ${quote(change.text.from)} -> ${quote(change.text.to)}`;

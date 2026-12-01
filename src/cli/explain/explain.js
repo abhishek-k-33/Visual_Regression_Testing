@@ -68,6 +68,12 @@ const SIBLING_PROPS = {
   x: ['margin-right', 'margin-left', 'padding-left', 'padding-right', 'border-left-width', 'border-right-width']
 };
 const PARENT_PROPS = { y: ['padding-top', 'border-top-width'], x: ['padding-left', 'border-left-width'] };
+// Listed first in an entry (what a reviewer notices first), the rest in sidecar order.
+const PROP_PRIORITY = ['src', 'color', 'background-color', 'background-image', 'opacity', 'visibility', 'display'];
+const priorityOf = (name) => {
+  const i = PROP_PRIORITY.indexOf(name);
+  return i === -1 ? PROP_PRIORITY.length : i;
+};
 
 /** At most max UTF-16 units, never ending in half a surrogate pair, with … when cut. */
 export function clip(text, max = CHANGES_LIMITS.maxString) {
@@ -175,7 +181,11 @@ export function explainChanges({ regions: found, baseline, current, image, unava
     const be = B.el[b];
     const ce = C.el[c];
     const props = [];
+    // The border colour follows `color` when unset: only worth telling when there is a border.
+    const noBorder = (side, i) => side.value(i, 'border-style') === 'none' || side.value(i, 'border-top-width') === '0px';
+    const borderless = noBorder(B, b) && noBorder(C, c);
     for (const name of commonProps) {
+      if (name === 'border-top-color' && borderless) continue;
       const from = B.value(b, name);
       const to = C.value(c, name);
       if (from !== to) props.push({ name, from: clip(from), to: clip(to) });
@@ -183,6 +193,7 @@ export function explainChanges({ regions: found, baseline, current, image, unava
     if ((be.src !== undefined || ce.src !== undefined) && be.src !== ce.src) {
       props.push({ name: 'src', from: clip(be.src ?? ''), to: clip(ce.src ?? '') });
     }
+    props.sort((x, y) => priorityOf(x.name) - priorityOf(y.name)); // stable: sidecar order otherwise
     // A missing text in a truncated sidecar may just have been dropped to fit.
     const textKnown = !(be.t === undefined && baseline.truncated) && !(ce.t === undefined && current.truncated);
     const textChanged = textKnown && (be.t ?? null) !== (ce.t ?? null);
@@ -240,6 +251,14 @@ export function explainChanges({ regions: found, baseline, current, image, unava
         continue;
       }
       const target = rel[axis];
+      // Centred in its parent: a container that grew by 2d moves back by d, and what is
+      // inside it with it (the container itself gets no cause: its entry says it resized).
+      const grew = axis === 'y' ? own.dh : own.dw;
+      if (node !== c && Math.abs(grew) >= EPS && near(-grew / 2, target)) {
+        const i = axis === 'y' ? 3 : 2;
+        const b = curToBase[node];
+        return { selector: clip(C.el[node].sel), prop: axis === 'y' ? 'height' : 'width', from: `${round2(B.el[b].box[i])}px`, to: `${round2(C.el[node].box[i])}px` };
+      }
       for (const name of SELF_PROPS[axis]) {
         const p = propDelta(node, name);
         if (p && near(p.delta, target)) return { selector: clip(C.el[node].sel), prop: name, from: clip(p.from), to: clip(p.to) };

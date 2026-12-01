@@ -4,7 +4,7 @@ import { matchElements } from '../src/cli/explain/match.js';
 import {
   explainChanges, fitChanges, serializeChanges, unavailableChanges, ExplainTimeoutError, statusOf
 } from '../src/cli/explain/explain.js';
-import { headline, summaryLines, explanationSummary, shortSelector } from '../src/cli/explain/format.js';
+import { headline, summaryLines, explanationSummary, shortSelector, propNames } from '../src/cli/explain/format.js';
 import { validateChanges, CHANGES_LIMITS, SchemaError } from '../src/shared/schemas.js';
 import { sidecar, maskWith, diffImageWith, IMAGE } from './helpers/explain-fixtures.js';
 
@@ -237,6 +237,38 @@ describe('explainChanges: classifications', () => {
   });
 });
 
+describe('explainChanges: noise and order', () => {
+  it('a border colour that only followed `color` is left out when there is no border', () => {
+    const red = { color: 'rgb(255, 0, 0)', 'border-top-color': 'rgb(255, 0, 0)' };
+    const plain = explain([[0, 0, 10, 10]], sidecar([body(), { tag: 'h1', sel: 'h1', box: [0, 0, 50, 50] }]), sidecar([body(), { tag: 'h1', sel: 'h1', box: [0, 0, 50, 50], css: red }]));
+    expect(plain.regions[0].changes[0].props.map((p) => p.name)).toEqual(['color']);
+    const border = { 'border-style': 'solid', 'border-top-width': '2px' };
+    const bordered = explain([[0, 0, 10, 10]],
+      sidecar([body(), { tag: 'h1', sel: 'h1', box: [0, 0, 50, 50], css: border }]),
+      sidecar([body(), { tag: 'h1', sel: 'h1', box: [0, 0, 50, 50], css: { ...border, ...red } }]));
+    expect(bordered.regions[0].changes[0].props.map((p) => p.name)).toEqual(['color', 'border-top-color']);
+  });
+
+  it('colours come first in an entry, the rest in sidecar order', () => {
+    const css = { 'margin-left': '60px', 'padding-left': '44px', 'background-color': 'rgb(1, 1, 1)', color: 'rgb(2, 2, 2)' };
+    const doc = explain([[0, 0, 10, 10]], sidecar([body(), { tag: 'a', sel: 'a', box: [0, 0, 50, 50] }]), sidecar([body(), { tag: 'a', sel: 'a', box: [0, 0, 50, 50], css }]));
+    expect(doc.regions[0].changes[0].props.map((p) => p.name)).toEqual(['color', 'background-color', 'margin-left', 'padding-left']);
+  });
+
+  it('a centred container that grew moves back by half: the cause of what moved with it', () => {
+    const a = sidecar([body(), { tag: 'div', sel: 'div.card', box: [100, 100, 400, 200] }, { tag: 'h1', sel: 'div.card > h1', p: 1, box: [110, 110, 300, 30], t: 'T' }]);
+    const b = sidecar([body(), { tag: 'div', sel: 'div.card', box: [100, 92, 400, 216] }, { tag: 'h1', sel: 'div.card > h1', p: 1, box: [110, 102, 300, 30], t: 'T', css: { color: 'red' } }]);
+    const doc = explain([[110, 100, 300, 40]], a, b);
+    expect(doc.regions[0].changes).toEqual([expect.objectContaining({
+      kind: 'style', selector: 'div.card > h1', move: { dx: 0, dy: -8 },
+      cause: { selector: 'div.card', prop: 'height', from: '200px', to: '216px' }
+    })]);
+    // The container itself is listed as resized, without itself as its cause.
+    const edge = explain([[100, 92, 400, 10]], a, b);
+    expect(edge.regions[0].changes).toEqual([expect.objectContaining({ kind: 'resized', selector: 'div.card', cause: null })]);
+  });
+});
+
 describe('explainChanges: consequences are dropped, causes stay', () => {
   it('children that only moved with their parent belong to the parent\'s group', () => {
     const a = sidecar([body(), { tag: 'section', sel: 'section', box: [0, 100, 400, 200] }, { tag: 'p', sel: 'section > p', p: 1, box: [0, 100, 400, 20], t: 'A' }, { tag: 'p', sel: 'section > p:nth-of-type(2)', p: 1, box: [0, 120, 400, 20], t: 'B' }]);
@@ -427,6 +459,16 @@ describe('format', () => {
     expect(Array.from(headline(doc)).length).toBeLessThanOrEqual(120);
   });
 
+  it('propNames groups two or more sides of a box property, keeps a single side, shows at most 3', () => {
+    const names = (...list) => propNames({ props: list.map((name) => ({ name })), props_more: 0 });
+    expect(names('padding-left', 'padding-right', 'background-color')).toBe('padding, background-color');
+    expect(names('margin-bottom')).toBe('margin-bottom');
+    expect(names('border-top-width', 'border-left-width')).toBe('border-width');
+    expect(names('color', 'opacity', 'display', 'z-index', 'gap')).toBe('color, opacity, display +2');
+    expect(propNames({ props: [{ name: 'color' }], props_more: 4 })).toBe('color');
+    expect(propNames({ props: [{ name: 'a' }, { name: 'b' }, { name: 'c' }], props_more: 4 })).toBe('a, b, c +1');
+  });
+
   it('every line is sanitised (a hostile string that got this far is still escaped)', () => {
     const doc = { status: 'explained', unavailable_reason: null, page_height_change: null, regions: [{ changes: [{ kind: 'text', selector: 'p', text: { from: 'a\u001b[2J', to: 'b' } }] }] };
     for (const line of summaryLines(doc)) expect(line).not.toMatch(/\u001b/);
@@ -451,5 +493,46 @@ describe('format', () => {
     const doc = unavailableChanges(regionsOf([[0, 0, 5, 5], [100, 100, 5, 5]]), IMAGE, 'no-baseline-styles');
     expect(explanationSummary(doc)).toEqual({ status: 'unavailable', unavailable_reason: 'no-baseline-styles', regions: 2, headline: null });
     expect(shortSelector(null)).toBe('(no element)');
+  });
+});
+
+describe('performance budget', () => {
+  // 2000 elements per page (explain.maxElements' default) and 20 regions: regions, matching,
+  // classification, causes, fitting and validation together stay under 300 ms on CI.
+  function pages() {
+    const base = [{ tag: 'body', sel: 'body', box: [0, 0, 1280, 8000] }];
+    const cur = [{ tag: 'body', sel: 'body', box: [0, 0, 1280, 8000] }];
+    for (let s = 0; s < 100; s++) {
+      const section = base.length;
+      base.push({ tag: 'section', sel: `section:nth-of-type(${s + 1})`, box: [0, s * 80, 1280, 80] });
+      cur.push({ tag: 'section', sel: `section:nth-of-type(${s + 1})`, box: [0, s * 80 + (s >= 50 ? 16 : 0), 1280, 80] });
+      for (let k = 0; k < 19; k++) {
+        const shift = s >= 50 ? 16 : 0;
+        const el = { tag: k % 3 ? 'span' : 'p', sel: `section:nth-of-type(${s + 1}) > ${k % 3 ? 'span' : 'p'}:nth-of-type(${k + 1})`, p: section, t: `Text ${s}-${k}` };
+        base.push({ ...el, box: [k * 64, s * 80 + 10, 60, 20] });
+        cur.push({ ...el, box: [k * 64, s * 80 + 10 + shift, 60, 20], css: (s * 19 + k) % 7 === 0 ? { color: 'rgb(255, 0, 0)' } : undefined });
+      }
+    }
+    return { baseline: sidecar(base, { width: 1280, height: 8000 }), current: sidecar(cur, { width: 1280, height: 8000 }) };
+  }
+
+  it('2000 elements and 20 regions in under 300 ms', () => {
+    const { baseline, current } = pages();
+    expect(baseline.elements).toHaveLength(2001);
+    const rects = Array.from({ length: 20 }, (_, i) => [(i % 4) * 300, Math.floor(i / 4) * 1500 + 15, 200, 60]);
+    const mask = maskWith(1280, 8000, rects);
+    const image = { width: 1280, height: 8000, baseline_height: 8000, current_height: 8000 };
+    const once = () => {
+      const found = diffRegions(mask);
+      const { doc } = fitChanges(explainChanges({ regions: found, baseline, current, image }));
+      return validateChanges(doc);
+    };
+    once(); // warm-up (JIT)
+    const started = performance.now();
+    const doc = once();
+    const elapsed = performance.now() - started;
+    expect(doc.regions).toHaveLength(20);
+    expect(doc.regions.every((r) => r.changes.length > 0)).toBe(true);
+    expect(elapsed).toBeLessThan(300);
   });
 });
