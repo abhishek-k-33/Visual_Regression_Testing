@@ -19,7 +19,8 @@
  * - head, script, style, template and noscript, and display:none or opacity:0 elements,
  *   with everything inside them;
  * - masked elements with everything inside them (their content never reaches the
- *   sidecar): CSS and XPath masks are resolved exactly to elements; masks written in
+ *   sidecar): CSS and XPath masks are resolved exactly to elements (in the isolated
+ *   world, where querySelectorAll and evaluate are the browser's own); masks written in
  *   Playwright-only syntax (text=, >>, :has-text()...) by the boxes the screenshot
  *   paints over, leaving out every element that lies entirely inside one;
  * - visibility:hidden/collapse, zero-size elements and anything entirely outside the
@@ -42,7 +43,7 @@ import { STYLES_LIMITS } from '../../shared/schemas.js';
 /**
  * @param {object} args
  * @param {string[]} args.props - Computed properties to record (STYLE_PROPERTIES)
- * @param {Element[]} [args.maskedElements] - Elements left out, with their content
+ * @param {string[]} [args.maskCss] - CSS masks, resolved here (valid CSS only)
  * @param {string[]} [args.maskXPaths] - XPath masks, resolved here
  * @param {number[][]} [args.maskRects] - [x, y, width, height] viewport boxes: elements
  *   entirely inside one are left out, with their content
@@ -106,7 +107,8 @@ export function collectStylesInPage(args) {
 
   const skipTags = new Set(['head', 'script', 'style', 'template', 'noscript']);
   const noTextTags = new Set(['textarea', 'select', 'option', 'optgroup', 'input', 'datalist']);
-  const masked = new Set(args.maskedElements || []);
+  const masked = new Set();
+  for (const selector of args.maskCss || []) for (const el of document.querySelectorAll(selector)) masked.add(el);
   for (const xpath of args.maskXPaths || []) {
     const found = document.evaluate(xpath, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
     for (let i = 0; i < found.snapshotLength; i++) masked.add(found.snapshotItem(i));
@@ -261,7 +263,7 @@ export function collectStylesInPage(args) {
 
 /**
  * How a mask selector can be resolved inside the isolated world: { css } for selectors
- * CDP's DOM.querySelectorAll may accept, { xpath } for XPath, null for Playwright-only
+ * that may be plain CSS, { xpath } for XPath, null for Playwright-only
  * syntax (resolved by the boxes the screenshot masks instead).
  *
  * @param {string} selector
@@ -303,9 +305,10 @@ const WORLD_NAME = 'visual-ci-styles';
  * Runs collectStylesInPage for a Playwright (Chromium) page in an isolated world.
  *
  * Masks are resolved without running anything in the page's world: CSS selectors with
- * CDP's DOM.querySelectorAll (then DOM.resolveNode into the isolated world), XPath with
- * document.evaluate inside the isolated world, and Playwright-only selectors through
- * Playwright's locators (its own isolated world) as the boxes the screenshot masks.
+ * querySelectorAll and XPath with document.evaluate, both inside the isolated world
+ * (one CDP call checks which selectors are plain CSS), and Playwright-only selectors
+ * through Playwright's locators (its own isolated world) as the boxes the screenshot
+ * masks.
  *
  * The whole collection has a deadline: Runtime.evaluate gets the time left as its own
  * timeout, and if the deadline still passes (e.g. a CDP call never answers) the CDP
@@ -335,25 +338,21 @@ export async function collectStyles(page, { props, maskSelectors = [], maxElemen
     const { frameTree } = await cdp.send('Page.getFrameTree');
     const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: WORLD_NAME });
 
-    const nodeIds = [];
-    const maskXPaths = [];
+    const queries = maskSelectors.map((selector) => ({ selector, query: maskQuery(selector) }));
+    const maskXPaths = queries.filter((q) => q.query?.xpath).map((q) => q.query.xpath);
+    // One round trip: which CSS candidates the browser accepts as plain CSS.
+    const cssCandidates = queries.filter((q) => q.query?.css);
+    const { result: valid } = await cdp.send('Runtime.evaluate', {
+      contextId: executionContextId,
+      returnByValue: true,
+      expression: `(${JSON.stringify(cssCandidates.map((q) => q.query.css))}).map((s) => { try { document.querySelector(s); return true; } catch { return false; } })`
+    });
+    const maskCss = cssCandidates.filter((_, i) => valid.value[i] === true).map((q) => q.query.css);
+    const geometric = queries.filter((q) => !q.query?.xpath && !maskCss.includes(q.query?.css));
+
+    // Playwright-only syntax (text=, >>, :has-text()...): the boxes the screenshot paints over.
     const maskRects = [];
-    let documentNode = null;
-    for (const selector of maskSelectors) {
-      const query = maskQuery(selector);
-      if (query?.xpath) {
-        maskXPaths.push(query.xpath);
-        continue;
-      }
-      if (query?.css) {
-        documentNode ??= (await cdp.send('DOM.getDocument', { depth: 0 })).root;
-        try {
-          nodeIds.push(...(await cdp.send('DOM.querySelectorAll', { nodeId: documentNode.nodeId, selector: query.css })).nodeIds);
-          continue;
-        } catch {
-          // Not plain CSS (e.g. :has-text()): fall back to the masked boxes.
-        }
-      }
+    for (const { selector } of geometric) {
       for (const handle of await page.locator(selector).elementHandles()) {
         try {
           const box = await handle.boundingBox();
@@ -363,21 +362,11 @@ export async function collectStyles(page, { props, maskSelectors = [], maxElemen
         }
       }
     }
-    const maskArgs = [];
-    for (const nodeId of nodeIds) {
-      const { object } = await cdp.send('DOM.resolveNode', { nodeId, executionContextId });
-      maskArgs.push({ objectId: object.objectId });
-    }
-    // Always set, so a value from an earlier capture of this page never lingers.
-    await cdp.send('Runtime.callFunctionOn', {
-      executionContextId,
-      functionDeclaration: 'function () { globalThis.__visualCiMasked = Array.prototype.slice.call(arguments); }',
-      arguments: maskArgs
-    });
 
     const args = {
       json: true,
       props: [...props],
+      maskCss,
       maskXPaths,
       maskRects,
       maxElements,
@@ -389,7 +378,7 @@ export async function collectStyles(page, { props, maskSelectors = [], maxElemen
       maxCoordinate: limits.maxCoordinate,
       maxDocumentSize: limits.maxDocumentSize
     };
-    const expression = `(${collectStylesInPage.toString()})(Object.assign(${JSON.stringify(args)}, { maskedElements: globalThis.__visualCiMasked }))`;
+    const expression = `(${collectStylesInPage.toString()})(${JSON.stringify(args)})`;
     const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
       expression,
       contextId: executionContextId,

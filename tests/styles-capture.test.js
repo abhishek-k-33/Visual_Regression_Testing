@@ -233,7 +233,9 @@ describe('styles sidecar capture (real Chromium)', { timeout: 60000 }, () => {
     expect(doc.elements.some((e) => e.t === 'SECRET_PLAYWRIGHT_ONLY')).toBe(true); // not masked here
   });
 
-  it('collects 2000 elements well within the time budget (~150 ms target)', async () => {
+  // A regression guard, not a benchmark: the bound is loose so shared CI runners pass.
+  // Measured on a developer machine: ~90 ms (median of 5) for this page.
+  it('collects 2000 elements in under 1.5 s (loose CI bound; target ~150 ms)', async () => {
     let elapsed;
     let collected;
     await capture('/many', 'budget', {}, {
@@ -247,6 +249,6 @@ describe('styles sidecar capture (real Chromium)', { timeout: 60000 }, () => {
     console.log(`[budget] collected ${collected.elements.length} elements in ${elapsed.toFixed(1)} ms`);
     expect(collected.elements).toHaveLength(2000);
     expect(collected.truncated).toBe(true); // html, body, #grid and 2000 cells: more than the cap
-    expect(elapsed).toBeLessThan(1500); // generous: shared CI runners are slow
+    expect(elapsed).toBeLessThan(1500);
   });
 });
