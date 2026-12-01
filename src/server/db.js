@@ -3,6 +3,7 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getStorageRoot, resolvePngInside } from './paths.js';
+import { readStylesSidecar, stylesPathFor } from '../cli/styles/sidecar.js';
 
 /**
  * Default database path: data.sqlite inside the storage root (see getStorageRoot).
@@ -421,7 +422,7 @@ const conflictEntry = (s) => ({ id: s.id, route: s.route, viewport: s.viewport }
  */
 export function planApproval(snapshot, storageRoot = getStorageRoot()) {
   if (!snapshot.baseline_path || !snapshot.current_path) {
-    return { snapshot, source: null, target: null };
+    return { snapshot, source: null, target: null, files: [] };
   }
   const source = resolvePngInside(snapshot.current_path, path.join(storageRoot, 'runs'));
   const target = resolvePngInside(snapshot.baseline_path, path.join(storageRoot, 'baselines'), { mustExist: false });
@@ -430,8 +431,34 @@ export function planApproval(snapshot, storageRoot = getStorageRoot()) {
   } catch (err) {
     throw conflictError(err.message, [conflictEntry(snapshot)]);
   }
-  // What the baseline looked like when it was checked; re-checked just before writing.
-  return { snapshot, source, target, seen: baselineState(target) };
+  // The styles sidecars sit next to the already-resolved PNGs (same real folders).
+  const sourceStyles = stylesPathFor(source);
+  const targetStyles = stylesPathFor(target);
+  assertNotLinked(sourceStyles, snapshot.current_path);
+  assertNotLinked(targetStyles, snapshot.baseline_path);
+  // A sidecar is promoted only when it is valid and describes this very screenshot;
+  // otherwise approving removes the baseline's sidecar, which would describe the old image.
+  const stylesUsable = readStylesSidecar(sourceStyles, { pngSha256: hashFile(source) }).available;
+  // What each file looked like when it was checked; re-checked just before writing.
+  const files = [
+    { source, target, seen: baselineState(target) },
+    { source: stylesUsable ? sourceStyles : null, target: targetStyles, seen: baselineState(targetStyles) }
+  ];
+  return { snapshot, source, target, seen: files[0].seen, files };
+}
+
+/** Refuses a styles sidecar that is a symlink (or anything but a regular file). */
+function assertNotLinked(file, shownAs) {
+  let st;
+  try {
+    st = fs.lstatSync(file);
+  } catch (err) {
+    if (err.code === 'ENOENT') return;
+    throw err;
+  }
+  if (!st.isFile()) {
+    throw new Error(`Access denied: the styles sidecar next to "${shownAs}" is ${st.isSymbolicLink() ? 'a symlink' : 'not a regular file'}.`);
+  }
 }
 
 /** Hash of a baseline file, or 'none' when it doesn't exist. */
@@ -493,32 +520,41 @@ function backUpBaseline(target) {
 }
 
 /**
- * Promotes every planned screenshot and records the approvals, all or nothing. For each
- * file: re-check that the baseline is still what planning saw (else 409 Conflict),
- * copy the screenshot to a hidden temp file, keep the old baseline as a hidden backup,
- * then rename the temp file over the target. All status changes happen in one
- * transaction. On any failure, backups are renamed back, new baselines removed, and the
- * error rethrown (mentioning any baseline that could not be restored).
+ * Promotes every planned screenshot (and its styles sidecar) and records the approvals,
+ * all or nothing. Each plan lists its files: { source, target, seen }, the PNG first. For
+ * each file: re-check that the target is still what planning saw (else 409 Conflict);
+ * then either copy the source to a hidden temp file, keep the old target as a hidden
+ * backup and rename the temp file over the target, or (source null: a run without a
+ * usable sidecar) keep the old target as a backup and remove it. All status changes
+ * happen in one transaction. On any failure, backups are renamed back, new files
+ * removed, and the error rethrown (mentioning any file that could not be restored).
  */
 function executeApprovalPlans(plans, db) {
-  const writes = plans.filter((p) => p.target);
   const written = []; // { target, backup } for every target that may have changed
   let tmp = null;
   try {
-    for (const plan of writes) {
-      const { snapshot, source, target, seen } = plan;
-      if (baselineState(target) !== seen) {
-        throw conflictError(
-          'Conflict: a baseline changed while the batch was being approved. Re-run the visual tests and review the new result instead.',
-          [conflictEntry(snapshot)]
-        );
+    for (const { snapshot, files } of plans) {
+      for (const { source, target, seen } of files) {
+        if (baselineState(target) !== seen) {
+          throw conflictError(
+            'Conflict: a baseline changed while the batch was being approved. Re-run the visual tests and review the new result instead.',
+            [conflictEntry(snapshot)]
+          );
+        }
+        if (!source) {
+          if (seen === 'none') continue; // nothing to remove
+          const backup = backUpBaseline(target);
+          written.push({ target, backup });
+          fs.rmSync(target);
+          continue;
+        }
+        tmp = siblingPath(target, 'tmp');
+        fs.copyFileSync(source, tmp, fs.constants.COPYFILE_EXCL);
+        const backup = seen === 'none' ? null : backUpBaseline(target);
+        written.push({ target, backup }); // before the rename, so a half-done step is still rolled back
+        fs.renameSync(tmp, target);
+        tmp = null;
       }
-      tmp = siblingPath(target, 'tmp');
-      fs.copyFileSync(source, tmp, fs.constants.COPYFILE_EXCL);
-      const backup = seen === 'none' ? null : backUpBaseline(target);
-      written.push({ target, backup }); // before the rename, so a half-done step is still rolled back
-      fs.renameSync(tmp, target);
-      tmp = null;
     }
 
     const runIds = [...new Set(plans.map((p) => p.snapshot.run_id))];
