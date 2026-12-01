@@ -91,15 +91,48 @@ describe('run.json manifest builder', () => {
         current: 'index-desktop.png', current_sha256: sha('CURRENT'),
         diff: 'index-desktop-diff.png', diff_sha256: sha('DIFF'),
         baseline_snapshot: 'baselines/index-desktop.png', baseline: 'index-desktop.png',
-        baseline_sha256: sha('BASELINE')
+        baseline_sha256: sha('BASELINE'),
+        // Optional since 1.1.0: null without styles sidecars (see the "styles" test below)
+        styles: null, styles_sha256: null, baseline_styles: null, baseline_styles_sha256: null
       },
       {
         route: '/new', viewport: 'mobile', viewport_size: { width: 375, height: 812 }, status: 'MISSING_BASELINE',
         mismatch_percentage: 0, mismatched_pixels: 0, total_pixels: 0,
         current: 'new-mobile.png', current_sha256: sha('NEW'), diff: null, diff_sha256: null,
-        baseline_snapshot: null, baseline: 'new-mobile.png', baseline_sha256: 'none'
+        baseline_snapshot: null, baseline: 'new-mobile.png', baseline_sha256: 'none',
+        styles: null, styles_sha256: null, baseline_styles: null, baseline_styles_sha256: null
       }
     ]);
+  });
+
+  it('records the styles sidecars of the screenshot and the compared baseline, with hashes (still version 1)', () => {
+    fs.writeFileSync(path.join(runDir, 'index-desktop.styles.json'), 'CURRENT_STYLES');
+    fs.writeFileSync(path.join(runDir, 'baselines', 'index-desktop.styles.json'), 'BASELINE_STYLES');
+    const manifest = buildRunManifest({
+      ...base(),
+      results: [{
+        route: '/', viewport: 'desktop', width: 1440, height: 900, status: 'DIFF',
+        mismatchPercentage: 3.21, mismatchedPixels: 321, totalPixels: 10000,
+        currentPath: path.join(runDir, 'index-desktop.png'),
+        diffPath: path.join(runDir, 'index-desktop-diff.png'),
+        baselineSnapshotPath: path.join(runDir, 'baselines', 'index-desktop.png'),
+        baselinePath: path.join(baselinesDir, 'index-desktop.png'),
+        baselineSha256: sha('BASELINE'),
+        stylesPath: path.join(runDir, 'index-desktop.styles.json'),
+        baselineStylesPath: path.join(runDir, 'baselines', 'index-desktop.styles.json')
+      }]
+    });
+    expect(manifest.version).toBe(1);
+    expect(manifest.snapshots[0]).toMatchObject({
+      styles: 'index-desktop.styles.json',
+      styles_sha256: sha('CURRENT_STYLES'),
+      baseline_styles: 'baselines/index-desktop.styles.json',
+      baseline_styles_sha256: sha('BASELINE_STYLES')
+    });
+    expect(() => buildRunManifest({ ...base(), results: [{
+      route: '/', viewport: 'desktop', status: 'MATCH', currentPath: path.join(runDir, 'index-desktop.png'),
+      stylesPath: path.join(baselinesDir, 'index-desktop.styles.json')
+    }] })).toThrow('Cannot record styles sidecar');
   });
 
   it('refuses to record a path outside the run folder', () => {

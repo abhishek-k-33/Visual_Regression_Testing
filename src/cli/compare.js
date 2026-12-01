@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
-import { getSnapshotFilename } from './naming.js';
+import { snapshotFiles } from './naming.js';
+import { promoteStylesSidecar } from './styles/sidecar.js';
 
 /** pixelmatch per-pixel colour sensitivity (0 = exact, 1 = lenient) used by default. */
 export const DEFAULT_PIXELMATCH_THRESHOLD = 0.1;
@@ -113,8 +114,12 @@ export function sha256(buffer) {
  * @param {number} [options.pixelmatchThreshold=0.1] - Color sensitivity for pixelmatch
  * @param {boolean} [options.createMissingBaselines=true] - When false (strict/CI mode), a missing
  *   baseline is reported as MISSING_BASELINE instead of being created from the current screenshot
+ * @param {string|null} [snapshot.stylesPath] - The screenshot's styles sidecar, if capture wrote one
  * @returns {object} Snapshot comparison record. baselineSnapshotPath is a per-run copy of the
  *   compared baseline; baselineSha256 lets approval detect that the shared baseline moved on.
+ *   stylesPath / baselineStylesPath are the sidecars of the screenshot and of that baseline copy
+ *   (null when there is none). Promoting a screenshot (NEW_BASELINE) promotes its sidecar too, or
+ *   removes a stale one (see promoteStylesSidecar).
  */
 export function compareSnapshot(snapshot, options) {
   const { route, viewport, filepath: currentPath } = snapshot;
@@ -126,10 +131,12 @@ export function compareSnapshot(snapshot, options) {
   fs.mkdirSync(baselinesDir, { recursive: true });
   fs.mkdirSync(diffDir, { recursive: true });
 
-  const filename = getSnapshotFilename(route, viewport);
+  const files = snapshotFiles(route, viewport);
+  const filename = files.png;
   const baselinePath = path.join(baselinesDir, filename);
-  const diffFilename = `${path.parse(filename).name}-diff.png`;
-  const diffPath = path.join(diffDir, diffFilename);
+  const diffPath = path.join(diffDir, files.diff);
+  // The snapshot's own styles sidecar (capture.js), if it wrote one.
+  const stylesPath = snapshot.stylesPath && fs.existsSync(snapshot.stylesPath) ? snapshot.stylesPath : null;
   // Copy of the exact baseline this run compared against. storage/baselines/ keeps
   // changing as later runs are approved; the run's own record must not.
   // Kept in a subfolder so it can't collide with another viewport's screenshot.
@@ -139,15 +146,22 @@ export function compareSnapshot(snapshot, options) {
   // in strict mode, fail so CI can never "pass" by comparing a page to itself.
   if (!fs.existsSync(baselinePath)) {
     const createBaseline = options.createMissingBaselines !== false;
-    if (createBaseline) fs.copyFileSync(currentPath, baselinePath);
+    const currentSha256 = createBaseline ? sha256(fs.readFileSync(currentPath)) : null;
+    let promotedStyles = null;
+    if (createBaseline) {
+      fs.copyFileSync(currentPath, baselinePath);
+      promotedStyles = promoteStylesSidecar(currentPath, baselinePath, { pngSha256: currentSha256 });
+    }
     return {
       // NEW_BASELINE: the baseline *is* this run's screenshot. MISSING: there is none.
       baselineSnapshotPath: createBaseline ? currentPath : null,
-      baselineSha256: createBaseline ? sha256(fs.readFileSync(currentPath)) : NO_BASELINE,
+      baselineSha256: createBaseline ? currentSha256 : NO_BASELINE,
+      baselineStylesPath: promotedStyles ? stylesPath : null,
       route,
       viewport,
       baselinePath,
       currentPath,
+      stylesPath,
       diffPath: null,
       mismatchedPixels: 0,
       totalPixels: 0,
@@ -159,8 +173,13 @@ export function compareSnapshot(snapshot, options) {
 
   // Baseline exists: execute pixel-by-pixel comparison
   const baselineBuffer = fs.readFileSync(baselinePath);
+  const baselineSha256 = sha256(baselineBuffer);
   fs.mkdirSync(path.dirname(baselineSnapshotPath), { recursive: true });
   fs.writeFileSync(baselineSnapshotPath, baselineBuffer);
+  // The baseline's sidecar goes with the copy, only when it is valid and describes
+  // exactly this baseline (an older baseline, or one captured before sidecars existed,
+  // has none: "what changed" is then unavailable for this snapshot).
+  const baselineStylesPath = promoteStylesSidecar(baselinePath, baselineSnapshotPath, { pngSha256: baselineSha256 });
   const currentBuffer = fs.readFileSync(currentPath);
 
   const comparison = compareImages(baselineBuffer, currentBuffer, {
@@ -178,8 +197,10 @@ export function compareSnapshot(snapshot, options) {
     viewport,
     baselinePath,
     baselineSnapshotPath,
-    baselineSha256: sha256(baselineBuffer),
+    baselineSha256,
+    baselineStylesPath,
     currentPath,
+    stylesPath,
     diffPath,
     mismatchedPixels: comparison.mismatchedPixels,
     totalPixels: comparison.totalPixels,

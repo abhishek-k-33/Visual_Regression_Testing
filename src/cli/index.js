@@ -9,6 +9,7 @@ import { captureScreenshots, getSnapshotFilename, assertValidRunId } from './cap
 import { compareSnapshot, sha256, DEFAULT_PIXELMATCH_THRESHOLD } from './compare.js';
 import { buildRunManifest, writeRunManifest, toSqliteTimestamp, getToolVersion, MANIFEST_FILENAME } from './manifest.js';
 import { sanitizeForDisplay } from '../shared/text.js';
+import { promoteStylesSidecar } from './styles/sidecar.js';
 import { resolveStorageRoot } from '../server/paths.js';
 import { generateSummaryMarkdown, writeSummaryReport } from './reporter.js';
 import { EXIT, STDOUT_TARGET, CliError, buildResult, writeResult, sanitizeMessage, redactUrl, toError } from './result.js';
@@ -272,6 +273,9 @@ program
           const baselineFilename = getSnapshotFilename(snap.route, snap.viewport);
           const baselinePath = path.join(baselinesDir, baselineFilename);
           fs.copyFileSync(snap.filepath, baselinePath);
+          const baselineSha256 = sha256(fs.readFileSync(baselinePath));
+          // Same rule as compare's NEW_BASELINE: the sidecar follows, or a stale one goes.
+          const promotedStyles = promoteStylesSidecar(snap.filepath, baselinePath, { pngSha256: baselineSha256 });
           log.info(`    [UPDATED BASELINE] ${snap.route} @ ${snap.viewport}`);
           newBaselineCount++;
           results.push({
@@ -280,7 +284,9 @@ program
             mismatchPercentage: 0,
             baselinePath,
             baselineSnapshotPath: snap.filepath,
-            baselineSha256: sha256(fs.readFileSync(baselinePath))
+            baselineSha256,
+            stylesPath: snap.stylesPath || null,
+            baselineStylesPath: promotedStyles ? snap.stylesPath : null
           });
           continue;
         }
