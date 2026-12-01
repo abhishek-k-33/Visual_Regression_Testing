@@ -190,10 +190,18 @@ function cell(value) {
   return text === '' ? '—' : mdCode(text);
 }
 
-function tableRow(s) {
+/** A result's "what changed" headline (since 1.1.0), or null. Untrusted: shortened, and only ever shown through mdCode. */
+export const MAX_HEADLINE_LENGTH = 120;
+function headlineOf(s) {
+  const text = s.explanation && typeof s.explanation === 'object' ? s.explanation.headline : null;
+  return typeof text === 'string' && text.trim() !== '' ? truncate(text, MAX_HEADLINE_LENGTH) : null;
+}
+
+function tableRow(s, withHeadline) {
   const status = s.status === 'DIFF' ? '🔴 Changed' : '🟠 Missing baseline';
   const mismatch = s.status === 'DIFF' ? formatPercent(s.mismatch_percentage) : '—';
-  return `| ${status} | ${cell(s.route)} | ${cell(s.viewport)} | ${mismatch} |`;
+  const what = withHeadline ? ` ${headlineOf(s) === null ? '—' : mdCode(headlineOf(s))} |` : '';
+  return `| ${status} | ${cell(s.route)} | ${cell(s.viewport)} | ${mismatch} |${what}`;
 }
 
 /**
@@ -233,10 +241,16 @@ export function renderComment(report, { artifactUrl, runUrl, repo, runId, headSh
 
   // Only the rows that can be shown are rendered; the count covers the rest.
   const changed = r.snapshots.filter((s) => s.status === 'DIFF' || s.status === 'MISSING_BASELINE');
-  const rows = changed.slice(0, MAX_TABLE_ROWS).map(tableRow);
+  // A "What changed" column only when a shown row has something to say (results of
+  // visual-ci before 1.1.0, or runs without explanations, keep the 4-column table).
+  const withHeadline = changed.slice(0, MAX_TABLE_ROWS).some((s) => headlineOf(s) !== null);
+  const rows = changed.slice(0, MAX_TABLE_ROWS).map((s) => tableRow(s, withHeadline));
   const table = (shown) => {
     if (changed.length === 0) return [];
-    const lines = ['', '| Status | Route | Viewport | Mismatch |', '| :--- | :--- | :--- | ---: |', ...rows.slice(0, shown)];
+    const header = withHeadline
+      ? ['| Status | Route | Viewport | Mismatch | What changed |', '| :--- | :--- | :--- | ---: | :--- |']
+      : ['| Status | Route | Viewport | Mismatch |', '| :--- | :--- | :--- | ---: |'];
+    const lines = ['', ...header, ...rows.slice(0, shown)];
     const hidden = changed.length - shown;
     if (hidden > 0) {
       const capped = shown < rows.length ? ' (the comment size limit)' : '';

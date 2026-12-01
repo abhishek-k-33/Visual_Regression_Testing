@@ -192,6 +192,41 @@ describe('Reporter Module (Phase 5)', () => {
     });
   });
 
+  describe('generateSummaryMarkdown: the "What changed" column (since 1.1.0)', () => {
+    const base = { runId: 'r1', passedCount: 1, failedCount: 2, newBaselineCount: 0, githubActions: false, cliCommand: 'visual-ci' };
+    const diff = (extra) => ({ route: '/', viewport: 'desktop', status: 'DIFF', mismatchPercentage: 2, ...extra });
+
+    it('shows the headline as a code span, the reason when unavailable, — otherwise', () => {
+      const markdown = generateSummaryMarkdown({
+        ...base,
+        results: [
+          diff({ explanation: { status: 'partial', unavailable_reason: null, regions: 2, headline: 'h1: color | `x`' } }),
+          diff({ route: '/b', explanation: { status: 'unavailable', unavailable_reason: 'no-baseline-styles', regions: 1, headline: null } }),
+          { route: '/c', viewport: 'desktop', status: 'MATCH', mismatchPercentage: 0, explanation: null }
+        ]
+      });
+      expect(markdown).toContain('| Status | Route | Viewport | Mismatch | Details | What changed |');
+      expect(markdown).toContain('| :--- | :--- | :--- | :--- | :--- | :--- |');
+      const rows = markdown.split('\n').filter((l) => l.startsWith('| 🔴') || l.startsWith('| 🟢'));
+      expect(rows[0].endsWith('| `` h1: color \\| `x` `` |')).toBe(true);
+      expect(rows[1].endsWith('| `not available (no-baseline-styles)` |')).toBe(true);
+      expect(rows[2].endsWith('| Baseline matched | — |')).toBe(true);
+    });
+
+    it('is left out when nothing was explained (the table stays as before)', () => {
+      const markdown = generateSummaryMarkdown({ ...base, results: [diff({})] });
+      expect(markdown).toContain('| Status | Route | Viewport | Mismatch | Details |\n| :--- | :--- | :--- | :--- | :--- |');
+      expect(markdown).not.toContain('What changed');
+    });
+
+    it('is left out when no row has a headline, e.g. baselines without sidecars after upgrading (review #6)', () => {
+      const unavailable = (route) => diff({ route, explanation: { status: 'unavailable', unavailable_reason: 'no-baseline-styles', regions: 2, headline: null } });
+      const markdown = generateSummaryMarkdown({ ...base, results: [unavailable('/'), unavailable('/b')] });
+      expect(markdown).toContain('| Status | Route | Viewport | Mismatch | Details |\n| :--- | :--- | :--- | :--- | :--- |');
+      expect(markdown).not.toMatch(/What changed|not available/);
+    });
+  });
+
   describe('writeSummaryReport', () => {
     it('writes summary.md into the specified runsDir', () => {
       const markdown = '# Test Report\nEverything looks good!';

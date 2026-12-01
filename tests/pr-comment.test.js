@@ -441,6 +441,50 @@ function fakeGithub(comments, { pageSize = 100, failWith } = {}) {
 const comment = (id, user, body, created = `2026-11-0${Math.min(9, id % 10 || 1)}T00:00:00Z`) => ({ id, user, body, created_at: created, html_url: `https://github.com/o/r/pull/7#issuecomment-${id}` });
 const upsert = (github, extra = {}) => upsertStickyComment(github, { owner: 'o', repo: 'r', issue_number: 7, body: `${MARKER}\nnew`, marker: MARKER, createIfMissing: true, ...extra });
 
+describe('renderComment: the "What changed" column (since 1.1.0)', () => {
+  const explained = (headline, extra = {}) => snapshot({ status: 'DIFF', mismatch_percentage: 2, explanation: { status: 'explained', unavailable_reason: null, regions: 2, headline }, ...extra });
+
+  it('appears when a shown row has a headline, as a code span; rows without one show —', () => {
+    const md = renderComment(failedReport([explained('h1: color; a.btn: background-color'), snapshot({ status: 'MISSING_BASELINE', route: '/new' })]), OPTIONS);
+    expect(md).toContain('| Status | Route | Viewport | Mismatch | What changed |\n| :--- | :--- | :--- | ---: | :--- |');
+    const rows = tableRows(md);
+    expect(rows[0]).toBe('| 🔴 Changed | `/` | `desktop` | 2.00% | `h1: color; a.btn: background-color` |');
+    expect(rows[1]).toBe('| 🟠 Missing baseline | `/new` | `desktop` | — | — |');
+  });
+
+  it('is left out when no row has a headline (older results, explain unavailable)', () => {
+    const unavailable = snapshot({ status: 'DIFF', mismatch_percentage: 2, explanation: { status: 'unavailable', unavailable_reason: 'no-baseline-styles', regions: 1, headline: null } });
+    const md = renderComment(failedReport([unavailable, snapshot({ status: 'DIFF', mismatch_percentage: 3 })]), OPTIONS);
+    expect(md).toContain('| Status | Route | Viewport | Mismatch |\n| :--- | :--- | :--- | ---: |');
+    expect(md).not.toContain('What changed');
+  });
+
+  it('escapes a hostile headline (pipes, backticks, mentions, HTML, control characters) and shortens it', () => {
+    const hostile = `\`| @octocat <img src=x onerror=alert(1)> [x](https://evil) \u202E\n${'y'.repeat(200)}`;
+    const row = tableRows(renderComment(failedReport([explained(hostile)]), OPTIONS))[0];
+    const cells = row.split(/(?<!\\)\|/);
+    expect(cells).toHaveLength(7); // the escaped pipe did not add a cell
+    expect(row).toContain('\\u{202E}');
+    expect(row).toContain('\\u{A}');
+    expect(row).not.toMatch(/[\u202E\n]/);
+    const span = cells[5].trim();
+    expect(span.startsWith('``')).toBe(true); // a longer fence than the backtick inside
+    expect(row).toContain('…');
+  });
+
+  it('a headline that is not a string is ignored', () => {
+    const md = renderComment(failedReport([explained({ toString: () => 'x' }), explained(42)]), OPTIONS);
+    expect(md).not.toContain('What changed');
+  });
+
+  it('50 hostile headlines still fit in the comment size cap', () => {
+    const snaps = Array.from({ length: 60 }, (_, i) => explained('\u0001`|'.repeat(40), { route: `/r${i}` }));
+    const md = renderComment(failedReport(snaps), OPTIONS);
+    expect(Buffer.byteLength(md, 'utf8')).toBeLessThanOrEqual(MAX_COMMENT_LENGTH);
+    expect(md).toContain('What changed');
+  });
+});
+
 describe('upsertStickyComment', () => {
   it('creates a comment when there is none', async () => {
     const { github, calls } = fakeGithub([comment(1, { login: 'alice', type: 'User' }, 'LGTM')]);

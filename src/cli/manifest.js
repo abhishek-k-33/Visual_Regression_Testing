@@ -19,6 +19,9 @@ import path from 'node:path';
  * screenshot and of the compared baseline copy, relative to the run folder, with their
  * hashes in styles_sha256 / baseline_styles_sha256; all four are null when there is no
  * sidecar (explain disabled, or a baseline captured without one).
+ * changes is the "what changed" document of a DIFF snapshot (<name>.changes.json, schema
+ * visual-ci-changes v1), relative to the run folder, with its hash in changes_sha256;
+ * both null for any other status, or when it could not be made.
  */
 
 export const MANIFEST_SCHEMA = 'visual-ci-run';
@@ -94,12 +97,14 @@ export function buildRunManifest({
       styles: relativeInside(runDir, r.stylesPath, 'styles sidecar'),
       styles_sha256: hashFile(r.stylesPath),
       baseline_styles: relativeInside(runDir, r.baselineStylesPath, 'baseline styles sidecar'),
-      baseline_styles_sha256: hashFile(r.baselineStylesPath)
+      baseline_styles_sha256: hashFile(r.baselineStylesPath),
+      changes: relativeInside(runDir, r.changesPath, 'changes file'),
+      changes_sha256: hashFile(r.changesPath)
     };
   });
 
   // Backstop for colliding file names (config validation should already prevent them)
-  for (const key of ['current', 'diff', 'baseline', 'styles']) {
+  for (const key of ['current', 'diff', 'baseline', 'styles', 'changes']) {
     const seen = new Set();
     for (const s of snapshots) {
       if (s[key] === null) continue;

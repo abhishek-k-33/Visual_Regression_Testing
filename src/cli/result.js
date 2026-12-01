@@ -27,8 +27,14 @@ export { redactUrl } from './display.js';
  *   counts: { total, passed, changed, missing_baseline, new_baseline },
  *   snapshots: [{ route, viewport, status: 'MATCH' | 'DIFF' | 'NEW_BASELINE' |
  *                 'MISSING_BASELINE', mismatch_percentage, current, baseline,
- *                 baseline_snapshot, diff }]
+ *                 baseline_snapshot, diff, explanation }]
  * }
+ *
+ * explanation (since 1.1.0) is null, or for a DIFF snapshot the summary of its "what
+ * changed" document (<name>.changes.json): { status: 'explained' | 'partial' |
+ * 'unexplained' | 'unavailable', unavailable_reason: null | string, regions: number of
+ * changed regions listed, headline: null | a sanitised one-line summary of at most 120
+ * characters such as "a.btn: background-color, padding-left" }.
  *
  * baseline is the shared baseline file (baselines/<name>.png, which later approvals
  * change); baseline_snapshot is the run's own copy of the baseline it was compared
@@ -101,6 +107,18 @@ export function classifyError(err) {
 /** A path as the result records it (see toDisplayPath in display.js). */
 export const toResultPath = toDisplayPath;
 
+/** The --json explanation of a result (see the schema above), copied field by field. */
+function explanationOf(r) {
+  const e = r.explanation;
+  if (!e || typeof e !== 'object') return null;
+  return {
+    status: e.status,
+    unavailable_reason: e.unavailable_reason ?? null,
+    regions: e.regions,
+    headline: typeof e.headline === 'string' ? sanitizeForDisplay(e.headline) : null
+  };
+}
+
 const round6 = (value) => Math.round(value * 1e6) / 1e6; // no float noise like 3.4200000000000004
 const percentage = (ratio) => round6(ratio * 100); // 0.07 * 100 is 7.000000000000001
 
@@ -126,7 +144,8 @@ export function buildResult({ command = 'test', error = null, run = null, result
     current: toResultPath(r.currentPath || r.filepath, cwd),
     baseline: toResultPath(r.baselinePath, cwd),
     baseline_snapshot: toResultPath(r.baselineSnapshotPath, cwd),
-    diff: toResultPath(r.diffPath, cwd)
+    diff: toResultPath(r.diffPath, cwd),
+    explanation: explanationOf(r)
   }));
 
   const countOf = (status) => snapshots.filter((s) => s.status === status).length;

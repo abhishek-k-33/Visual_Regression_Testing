@@ -9,7 +9,8 @@ import { captureScreenshots, getSnapshotFilename, assertValidRunId } from './cap
 import { compareSnapshot, sha256, DEFAULT_PIXELMATCH_THRESHOLD } from './compare.js';
 import { buildRunManifest, writeRunManifest, toSqliteTimestamp, getToolVersion, MANIFEST_FILENAME } from './manifest.js';
 import { sanitizeForDisplay } from '../shared/text.js';
-import { promoteStylesSidecar } from './styles/sidecar.js';
+import { promoteStylesSidecar, fitsFileName, removeIfExists } from './styles/sidecar.js';
+import { snapshotFiles } from './naming.js';
 import { resolveStorageRoot } from '../server/paths.js';
 import { generateSummaryMarkdown, writeSummaryReport } from './reporter.js';
 import { EXIT, STDOUT_TARGET, CliError, buildResult, writeResult, sanitizeMessage, redactUrl, toError } from './result.js';
@@ -275,7 +276,14 @@ program
           fs.copyFileSync(snap.filepath, baselinePath);
           const baselineSha256 = sha256(fs.readFileSync(baselinePath));
           // Same rule as compare's NEW_BASELINE: the sidecar follows, or a stale one goes.
-          const promotedStyles = promoteStylesSidecar(snap.filepath, baselinePath, { pngSha256: baselineSha256 });
+          const promotedStyles = promoteStylesSidecar(snap.filepath, baselinePath, { pngSha256: baselineSha256, enabled: config.explain.enabled });
+          // No comparison, so no "what changed": not even one left by an earlier run with this id.
+          const staleChanges = path.join(path.dirname(snap.filepath), snapshotFiles(snap.route, snap.viewport).changes);
+          try {
+            if (fitsFileName(staleChanges)) removeIfExists(staleChanges);
+          } catch (err) {
+            log.warn(`    [WARN] Could not remove an old ${path.basename(staleChanges)}: ${sanitizeMessage(err.message)}`);
+          }
           log.info(`    [UPDATED BASELINE] ${snap.route} @ ${snap.viewport}`);
           newBaselineCount++;
           results.push({
@@ -295,7 +303,8 @@ program
           baselinesDir,
           diffDir: runsDir,
           allowedThreshold: config.threshold,
-          createMissingBaselines: !strict
+          createMissingBaselines: !strict,
+          explain: config.explain
         });
 
         results.push({ ...comp, width: snap.width, height: snap.height });
@@ -313,6 +322,9 @@ program
         } else {
           failedCount++;
           log.info(`    [FAIL] ${comp.route} @ ${comp.viewport} (${comp.mismatchPercentage.toFixed(2)}% mismatch > ${config.threshold * 100}% threshold)`);
+          // "What changed": already sanitised (summaryLines), at most 3 lines.
+          for (const line of comp.explainLines) log.info(`           ${line}`);
+          if (comp.explainWarning) log.warn(`    [WARN] ${comp.route} @ ${comp.viewport}: ${sanitizeMessage(comp.explainWarning)}`);
         }
       }
 
