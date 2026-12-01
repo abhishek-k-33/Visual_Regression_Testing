@@ -186,6 +186,16 @@ describe('compareSnapshot: what changed', () => {
     expect(r.explainWarning).toMatch(/^could not explain what changed: /);
   });
 
+  it('a page that got wider: page_width_change, and no region for the padded strip', () => {
+    const wider = png(130, 60, [10, 10, 60, 20], [255, 0, 0]);
+    const widerStyles = serializeStyles(sidecar(elementsWith('rgb(255, 0, 0)'), { sha: sha(wider), width: 130, height: 60 }));
+    run({ currentPng: wider, currentStylesText: widerStyles });
+    const doc = readChangesFile(changes());
+    expect(doc.page_width_change).toEqual({ from: 100, to: 130 });
+    expect(doc.page_height_change).toBeNull();
+    expect(doc.regions.map((r) => r.box)).toEqual([[10, 10, 60, 20]]);
+  });
+
   it('a page that got taller: page_height_change, and no region for the padded strip', () => {
     const taller = png(100, 80, [10, 10, 60, 20], [255, 0, 0]);
     const tallerStyles = serializeStyles(sidecar(elementsWith('rgb(255, 0, 0)'), { sha: sha(taller), width: 100, height: 80 }));

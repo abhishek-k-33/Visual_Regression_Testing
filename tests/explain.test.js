@@ -70,6 +70,15 @@ describe('diffRegions', () => {
     expect(diffRegions(maskWith(10, 10, []), {}).page_height_change).toBeNull();
   });
 
+  it('reports a page width change instead of a region for the padded strip on the right', () => {
+    // 40 x 16 diff of a 30 px wide baseline and a 40 px wide screenshot: x >= 30 is padding.
+    const found = diffRegions(maskWith(40, 16, [[30, 0, 10, 16], [2, 2, 4, 4]]), { baselineWidth: 30, currentWidth: 40, baselineHeight: 16, currentHeight: 16 });
+    expect(found.page_width_change).toEqual({ from: 30, to: 40 });
+    expect(found.page_height_change).toBeNull();
+    expect(found.regions).toEqual([{ id: 1, box: [2, 2, 4, 4], pixels: 16 }]);
+    expect(diffRegions(maskWith(10, 10, [])).page_width_change).toBeNull();
+  });
+
   it('copes with thousands of specks (coarser grid first)', () => {
     const rects = [];
     for (let y = 0; y < 600; y += 9) for (let x = 0; x < 800; x += 9) rects.push([x, y, 1, 1]);
@@ -397,6 +406,23 @@ describe('explainChanges: status and availability', () => {
     expect(headline(doc)).toBe('page height 500 -> 600px');
   });
 
+  it('a page width change with no region of its own is partial, and the headline says so', () => {
+    const found = diffRegions(maskWith(800, 600, [[700, 0, 100, 600]]), { baselineWidth: 700, currentWidth: 800 });
+    const doc = explainChanges({ regions: found, baseline: a, current: a, image: IMAGE });
+    validateChanges(doc);
+    expect(doc).toMatchObject({ status: 'partial', page_width_change: { from: 700, to: 800 }, page_height_change: null, regions: [] });
+    expect(headline(doc)).toBe('page width 700 -> 800px');
+    expect(summaryLines(doc)).toEqual(['page width 700 -> 800px']);
+    const both = { ...doc, page_height_change: { from: 500, to: 600 } };
+    expect(headline(both)).toBe('page height 500 -> 600px; page width 700 -> 800px');
+  });
+
+  it('page_width_change is written (null when the width did not change)', () => {
+    const doc = explain([[0, 0, 100, 40]], a, b);
+    expect(doc.page_width_change).toBeNull();
+    expect(Object.keys(doc)).toContain('page_width_change');
+  });
+
   it.each([
     ['no baseline sidecar', { baseline: null, current: b }, 'no-baseline-styles'],
     ['no current sidecar', { baseline: a, current: null }, 'no-current-styles'],
@@ -502,6 +528,7 @@ describe('validateChanges', () => {
     ['entries while unavailable', (d) => { d.status = 'unavailable'; d.unavailable_reason = 'no-current-styles'; }, /must be empty/],
     ['the reason explain-disabled (never written)', (d) => { d.status = 'unavailable'; d.unavailable_reason = 'explain-disabled'; d.regions[0].changes = []; }, /unavailable_reason/],
     ['a negative pixel count', (d) => { d.regions[0].pixels = -1; }, /pixels/],
+    ['a page_width_change that is not { from, to }', (d) => { d.page_width_change = { from: 1 }; }, /page_width_change/],
     ['a non-object', () => 'x', /must be an object/]
   ])('refuses %s', (_label, mutate, message) => {
     const doc = good();
