@@ -23,7 +23,9 @@
  *      border or text changed by the same amount (+-1 px);
  *   5. a region with no change at all gets "unexplained" entries for the elements in it,
  *      with a hint: image (an <img>/<svg>/<video> with the same file name, or an
- *      unchanged url() background), canvas, or font-or-rendering;
+ *      unchanged url() background), canvas, property-lists-differ (the two sidecars
+ *      record different properties, e.g. written by different visual-ci versions: the
+ *      change may be in a property only one of them has), or font-or-rendering;
  *   6. at most 10 entries per region (style and text first, then added, removed,
  *      resized, moved, unexplained; smaller elements first), the rest counted in `more`.
  *
@@ -182,6 +184,7 @@ export function explainChanges({ regions: found, baseline, current, image, unava
   timeout();
 
   const commonProps = baseline.props.filter((name) => C.col.has(name));
+  const propsDiffer = commonProps.length !== baseline.props.length || commonProps.length !== current.props.length;
   const pairCache = new Map();
 
   /** Box delta of a paired current element, or null when unpaired. */
@@ -410,7 +413,7 @@ export function explainChanges({ regions: found, baseline, current, image, unava
     if (MEDIA_TAGS.has(el.tag)) return 'image';
     const bg = side.value(i, 'background-image');
     if (bg && bg.includes('url(')) return 'image';
-    return 'font-or-rendering';
+    return propsDiffer ? 'property-lists-differ' : 'font-or-rendering';
   }
 
   const isMedia = (c) => {
@@ -524,7 +527,7 @@ export function explainChanges({ regions: found, baseline, current, image, unava
         list.push({ b: curToBase[c], c, change: { kind: 'unexplained', selector: clip(el.sel), tag: el.tag, props: [], props_more: 0, text: null, box: null, move: null, cause: null, hint: hintFor(c, -1) } });
       }
       if (list.length === 0) {
-        list.push({ b: -1, c: -1, change: { kind: 'unexplained', selector: null, tag: null, props: [], props_more: 0, text: null, box: null, move: null, cause: null, hint: 'font-or-rendering' } });
+        list.push({ b: -1, c: -1, change: { kind: 'unexplained', selector: null, tag: null, props: [], props_more: 0, text: null, box: null, move: null, cause: null, hint: propsDiffer ? 'property-lists-differ' : 'font-or-rendering' } });
       }
     }
 

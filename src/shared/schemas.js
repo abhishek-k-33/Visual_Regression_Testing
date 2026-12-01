@@ -149,7 +149,7 @@ export const CHANGES_LIMITS = Object.freeze({
 
 export const CHANGE_STATUSES = Object.freeze(['explained', 'partial', 'unexplained', 'unavailable']);
 export const CHANGE_KINDS = Object.freeze(['style', 'text', 'resized', 'moved', 'added', 'removed', 'unexplained']);
-export const CHANGE_HINTS = Object.freeze(['image', 'canvas', 'font-or-rendering']);
+export const CHANGE_HINTS = Object.freeze(['image', 'canvas', 'font-or-rendering', 'property-lists-differ']);
 const CHANGE_REASONS = ['no-baseline-styles', 'no-current-styles', 'baseline-styles-mismatch'];
 const CAUSE_KINDS = ['text', 'added'];
 
@@ -265,7 +265,8 @@ function checkChange(ch, at, keysOf) {
  *     box: null | { from, to },          [x, y, w, h]; from null when added, to null when removed
  *     move: null | { dx, dy },
  *     cause: null | { selector, prop, from, to } | { selector, kind: 'text' | 'added' },
- *     hint: null | 'image' | 'canvas' | 'font-or-rendering'   unexplained only
+ *     hint: null | 'image' | 'canvas' | 'font-or-rendering' |
+ *           'property-lists-differ'      unexplained only
  *   }] }],
  *   regions_truncated, styles_truncated
  * }

@@ -123,7 +123,8 @@ function longWhat(change) {
     default: return {
       image: 'pixels changed but no style did (an image\'s content?)',
       canvas: 'pixels changed but no style did (canvas drawing)',
-      'font-or-rendering': 'pixels changed but no style did (font or rendering)'
+      'font-or-rendering': 'pixels changed but no style did (font or rendering)',
+      'property-lists-differ': 'pixels changed but no compared style did (the sidecars record different properties)'
     }[change.hint];
   }
 }
