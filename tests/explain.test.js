@@ -284,6 +284,19 @@ describe('explainChanges: consequences are dropped, causes stay', () => {
     expect(doc.regions[0].changes.map((c) => `${c.kind} ${c.selector}`)).toEqual(['style div.card > p']);
   });
 
+  it('a container that grew stays listed when what is inside only moved; a centred child gets it as cause (review #3)', () => {
+    // The card widened 300 -> 400 px (width is not a recorded property) and its centred
+    // button moved 50 px right: the resize is the change, the move its consequence.
+    const a = sidecar([body(), { tag: 'div', sel: 'body > div.card', box: [100, 100, 300, 200] }, { tag: 'a', sel: 'body > div.card > a.btn', p: 1, box: [200, 150, 100, 40] }]);
+    const b = sidecar([body(), { tag: 'div', sel: 'body > div.card', box: [100, 100, 400, 200] }, { tag: 'a', sel: 'body > div.card > a.btn', p: 1, box: [250, 150, 100, 40] }]);
+    const doc = explain([[100, 100, 400, 200]], a, b);
+    const changes = doc.regions[0].changes;
+    expect(changes.map((c) => `${c.kind} ${c.selector}`)).toEqual(['resized body > div.card', 'moved body > div.card > a.btn']);
+    expect(changes[0].box).toEqual({ from: [100, 100, 300, 200], to: [100, 100, 400, 200] });
+    expect(changes[1]).toMatchObject({ move: { dx: 50, dy: 0 }, cause: { selector: 'body > div.card', prop: 'width', from: '300px', to: '400px' } });
+    expect(headline(doc)).toBe('div.card: size; a.btn: moved +50,0px');
+  });
+
   it('inherited properties changed identically by an ancestor are the ancestor\'s', () => {
     const red = { color: 'rgb(255, 0, 0)' };
     const a = sidecar([body(), { tag: 'div', sel: 'div', box: [0, 0, 400, 100] }, { tag: 'p', sel: 'div > p', p: 1, box: [0, 0, 400, 20], t: 'A' }, { tag: 'b', sel: 'div > b', p: 1, box: [0, 20, 40, 20], t: 'B' }]);
