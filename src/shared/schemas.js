@@ -153,10 +153,10 @@ export const CHANGE_HINTS = Object.freeze(['image', 'canvas', 'font-or-rendering
 const CHANGE_REASONS = ['no-baseline-styles', 'no-current-styles', 'baseline-styles-mismatch'];
 const CAUSE_KINDS = ['text', 'added'];
 
-/** Exactly these keys, no others. */
-function checkKeys(v, where, keys) {
+/** These keys (`optional` ones may be missing), and no others. */
+function checkKeys(v, where, keys, optional = []) {
   if (!isPlainObject(v)) fail(`${where} must be an object.`);
-  for (const key of Object.keys(v)) if (!keys.includes(key)) fail(`${where} has an unknown key "${key}".`);
+  for (const key of Object.keys(v)) if (!keys.includes(key) && !optional.includes(key)) fail(`${where} has an unknown key "${key}".`);
   for (const key of keys) if (!Object.hasOwn(v, key)) fail(`${where}.${key} is missing.`);
 }
 
@@ -244,6 +244,7 @@ function checkChange(ch, at) {
  *                       'baseline-styles-mismatch',
  *   image: { width, height, baseline_height, current_height },
  *   page_height_change: null | { from, to },
+ *   page_width_change: null | { from, to },     optional (missing = null)
  *   regions: [{ id, box: [x, y, w, h], pixels, more, changes: [{
  *     kind: 'style' | 'text' | 'resized' | 'moved' | 'added' | 'removed' | 'unexplained',
  *     selector, tag,                     null only for an unexplained region without elements
@@ -264,7 +265,7 @@ function checkChange(ch, at) {
 export function validateChanges(doc) {
   const M = CHANGES_LIMITS;
   const L = STYLES_LIMITS;
-  checkKeys(doc, 'the changes document', ['schema', 'version', 'status', 'unavailable_reason', 'image', 'page_height_change', 'regions', 'regions_truncated', 'styles_truncated']);
+  checkKeys(doc, 'the changes document', ['schema', 'version', 'status', 'unavailable_reason', 'image', 'page_height_change', 'regions', 'regions_truncated', 'styles_truncated'], ['page_width_change']);
   if (doc.schema !== CHANGES_SCHEMA) fail(`schema must be "${CHANGES_SCHEMA}".`);
   if (doc.version !== CHANGES_VERSION) fail(`unsupported version (this visual-ci understands version ${CHANGES_VERSION}).`);
   if (!CHANGE_STATUSES.includes(doc.status)) fail(`status must be one of ${CHANGE_STATUSES.join(', ')}.`);
@@ -275,10 +276,12 @@ export function validateChanges(doc) {
   }
   checkKeys(doc.image, 'image', ['width', 'height', 'baseline_height', 'current_height']);
   for (const key of ['width', 'height', 'baseline_height', 'current_height']) checkInt(doc.image[key], `image.${key}`, 0, L.maxDocumentSize);
-  if (doc.page_height_change !== null) {
-    checkKeys(doc.page_height_change, 'page_height_change', ['from', 'to']);
-    checkInt(doc.page_height_change.from, 'page_height_change.from', 0, L.maxDocumentSize);
-    checkInt(doc.page_height_change.to, 'page_height_change.to', 0, L.maxDocumentSize);
+  for (const key of ['page_height_change', 'page_width_change']) {
+    const change = doc[key];
+    if (change === null || (change === undefined && key === 'page_width_change')) continue;
+    checkKeys(change, key, ['from', 'to']);
+    checkInt(change.from, `${key}.from`, 0, L.maxDocumentSize);
+    checkInt(change.to, `${key}.to`, 0, L.maxDocumentSize);
   }
   if (!Array.isArray(doc.regions) || doc.regions.length > M.maxRegions) fail(`regions must be an array of at most ${M.maxRegions} entries.`);
   const ids = new Set();

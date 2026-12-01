@@ -12,10 +12,10 @@
  * whether any were left out) and numbered in reading order (top to bottom, then left to
  * right).
  *
- * When the two screenshots have different heights (or widths), compare pads the smaller
+ * When the two screenshots have different heights or widths, compare pads the smaller
  * one, and the padded strip differs entirely. That strip is not a region: it is reported
- * once as page_height_change { from, to }, and only the part both images share is
- * searched for regions.
+ * once as page_height_change / page_width_change { from, to }, and only the part both
+ * images share is searched for regions.
  *
  * Pure: no file system, no imports.
  */
@@ -128,7 +128,8 @@ function mergeClose(groups, mergeGap) {
  * @param {number} [options.baselineWidth]
  * @param {number} [options.currentWidth]
  * @returns {{ regions: { id: number, box: number[], pixels: number }[], regions_truncated: boolean,
- *   page_height_change: { from: number, to: number } | null }} box is [x, y, width, height]
+ *   page_height_change: { from: number, to: number } | null,
+ *   page_width_change: { from: number, to: number } | null }} box is [x, y, width, height]
  */
 export function diffRegions(image, options = {}) {
   const { cell = REGION_DEFAULTS.cell, mergeGap = REGION_DEFAULTS.mergeGap, maxRegions = REGION_DEFAULTS.maxRegions } = options;
@@ -141,6 +142,9 @@ export function diffRegions(image, options = {}) {
   const w = Math.min(width, options.baselineWidth ?? width, options.currentWidth ?? width);
   const h = Math.min(height, baselineHeight, currentHeight);
   const page_height_change = baselineHeight !== currentHeight ? { from: baselineHeight, to: currentHeight } : null;
+  const baselineWidth = options.baselineWidth ?? width;
+  const currentWidth = options.currentWidth ?? width;
+  const page_width_change = baselineWidth !== currentWidth ? { from: baselineWidth, to: currentWidth } : null;
 
   let size = cell;
   let groups;
@@ -185,6 +189,7 @@ export function diffRegions(image, options = {}) {
       pixels: g.pixels
     })),
     regions_truncated: merged.length > maxRegions,
-    page_height_change
+    page_height_change,
+    page_width_change
   };
 }

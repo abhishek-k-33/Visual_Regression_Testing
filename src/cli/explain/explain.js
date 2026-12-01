@@ -28,7 +28,8 @@
  *      resized, moved, unexplained; smaller elements first), the rest counted in `more`.
  *
  * Status: explained (every region has an entry that is not unexplained), partial (some
- * have), unexplained (none have, or no region could be found), unavailable (with
+ * have; or no region, but the page height or width changed), unexplained (none have, or
+ * no region could be found), unavailable (with
  * unavailable_reason: the regions are still listed, without entries).
  *
  * Limits: 20 regions, 10 entries per region, 15 properties per entry, 200 characters per
@@ -121,6 +122,7 @@ function baseDocument({ status, reason = null, image, found, stylesTruncated = f
     unavailable_reason: reason,
     image: { ...image },
     page_height_change: found.page_height_change ? { ...found.page_height_change } : null,
+    page_width_change: found.page_width_change ? { ...found.page_width_change } : null,
     regions: found.regions.slice(0, CHANGES_LIMITS.maxRegions).map((r) => ({ id: r.id, box: r.box.slice(), pixels: r.pixels, more: 0, changes: [] })),
     regions_truncated: Boolean(found.regions_truncated) || found.regions.length > CHANGES_LIMITS.maxRegions,
     styles_truncated: stylesTruncated
@@ -544,7 +546,8 @@ export function explainChanges({ regions: found, baseline, current, image, unava
 /** explained / partial / unexplained, from the regions' entries. */
 export function statusOf(doc) {
   if (doc.status === 'unavailable') return 'unavailable';
-  if (doc.regions.length === 0) return doc.page_height_change ? 'partial' : 'unexplained';
+  // Only the page size changed (the padded strip is not a region): known what, not why.
+  if (doc.regions.length === 0) return doc.page_height_change || doc.page_width_change ? 'partial' : 'unexplained';
   const explained = doc.regions.filter((r) => r.changes.some((c) => c.kind !== 'unexplained')).length;
   if (explained === doc.regions.length) return 'explained';
   return explained > 0 ? 'partial' : 'unexplained';

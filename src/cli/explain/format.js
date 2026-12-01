@@ -85,10 +85,16 @@ export function headline(doc) {
   const explained = changes.filter((c) => c.kind !== 'unexplained');
   if (explained.length) changes = explained;
   const parts = changes.slice(0, 4).map((c) => `${shortSelector(c.selector)}: ${shortWhat(c)}`);
-  if (parts.length === 0) {
-    return doc.page_height_change ? `page height ${doc.page_height_change.from} -> ${doc.page_height_change.to}px` : null;
-  }
+  if (parts.length === 0) return pageSize(doc);
   return truncate(sanitizeForDisplay(parts.join('; ')), HEADLINE_MAX);
+}
+
+/** "page height 500 -> 600px; page width ..." for a page that changed size, else null. */
+function pageSize(doc) {
+  const parts = [];
+  if (doc.page_height_change) parts.push(`page height ${num(doc.page_height_change.from)} -> ${num(doc.page_height_change.to)}px`);
+  if (doc.page_width_change) parts.push(`page width ${num(doc.page_width_change.from)} -> ${num(doc.page_width_change.to)}px`);
+  return parts.length ? parts.join('; ') : null;
 }
 
 function causeText(cause) {
@@ -133,7 +139,7 @@ export function summaryLines(doc) {
   if (doc.status === 'unavailable') return [`what changed: not available (${doc.unavailable_reason})`];
   const changes = topChanges(doc);
   const lines = changes.slice(0, MAX_LINES).map((c) => `${shortSelector(c.selector)}: ${longWhat(c)}`);
-  if (lines.length === 0 && doc.page_height_change) lines.push(`page height ${doc.page_height_change.from} -> ${doc.page_height_change.to}px`);
+  if (lines.length === 0 && pageSize(doc)) lines.push(pageSize(doc));
   return lines.map((line) => truncate(sanitizeForDisplay(line), LINE_MAX));
 }
 
