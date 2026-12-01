@@ -114,8 +114,7 @@ describe('compareSnapshot: what changed', () => {
     ['a baseline sidecar of another PNG', { baselineStylesText: stylesFor(RED_TITLE, 'x') }, 'baseline-styles-mismatch'],
     ['an invalid baseline sidecar', { baselineStylesText: '{"schema":"visual-ci-styles"}' }, 'baseline-styles-mismatch'],
     ['no current sidecar', { currentStylesText: null }, 'no-current-styles'],
-    ['a current sidecar of another PNG', { currentStylesText: stylesFor(BLUE_TITLE, 'x') }, 'no-current-styles'],
-    ['explain disabled', { explain: { enabled: false } }, 'explain-disabled']
+    ['a current sidecar of another PNG', { currentStylesText: stylesFor(BLUE_TITLE, 'x') }, 'no-current-styles']
   ])('%s: changes.json says unavailable, with the regions', (_label, setup, reason) => {
     const r = run(setup);
     expect(r.status).toBe('DIFF');
@@ -124,6 +123,31 @@ describe('compareSnapshot: what changed', () => {
     expect(doc.regions).toEqual([{ id: 1, box: [10, 10, 60, 20], pixels: 1200, more: 0, changes: [] }]);
     expect(r.explanation).toEqual({ status: 'unavailable', unavailable_reason: reason, regions: 1, headline: null });
     expect(r.explainLines).toEqual([`what changed: not available (${reason})`]);
+  });
+
+  it('explain disabled: nothing is explained or written, an older file is removed, the rest is as without explain', () => {
+    fs.writeFileSync(changes(), 'LEFT OVER');
+    const off = run({ explain: { enabled: false, timeoutMs: 5000 } });
+    expect(off.status).toBe('DIFF');
+    expect(off).toMatchObject({ changesPath: null, explanation: null, explainLines: [], explainWarning: null });
+    expect(fs.existsSync(changes())).toBe(false);
+    const diffBytes = fs.readFileSync(off.diffPath);
+    fs.rmSync(changes(), { force: true });
+    const plain = compareSnapshot({ route: '/', viewport: 'desktop', filepath: current(), stylesPath: currentStyles() }, { baselinesDir, diffDir: runDir });
+    expect(off).toEqual(plain);
+    expect(fs.readFileSync(plain.diffPath)).toEqual(diffBytes);
+  });
+
+  it('explainSnapshot with explain disabled does nothing, not even the regions', () => {
+    let reads = 0;
+    const diffImage = { width: 10, height: 10, get data() { reads++; return new Uint8Array(400); } };
+    const out = explainSnapshot({
+      diffImage, dimensions: { baseline: { width: 10, height: 10 }, current: { width: 10, height: 10 } },
+      changesPath: path.join(runDir, 'x.changes.json'), stylesPath: null, currentSha256: 'b'.repeat(64),
+      baselineStylesPaths: [], baselineSha256: 'a'.repeat(64), explain: { enabled: false }
+    });
+    expect(out).toEqual({ changesPath: null, explanation: null, lines: [], doc: null, warning: null });
+    expect(reads).toBe(0);
   });
 
   it('without the explain option (older callers) nothing is explained or written', () => {
@@ -215,9 +239,9 @@ describe('explainSnapshot', () => {
   });
 
   it('a file name too long for .changes.json: explained, nothing written', () => {
-    const out = explainSnapshot(input({ changesPath: path.join(tmp, `${'n'.repeat(250)}.changes.json`), explain: { enabled: false } }));
+    const out = explainSnapshot(input({ changesPath: path.join(tmp, `${'n'.repeat(250)}.changes.json`) }));
     expect(out.changesPath).toBeNull();
-    expect(out.explanation.unavailable_reason).toBe('explain-disabled');
+    expect(out.explanation.unavailable_reason).toBe('no-baseline-styles');
     expect(out.warning).toBeNull();
   });
 

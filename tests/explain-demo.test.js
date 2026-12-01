@@ -100,16 +100,23 @@ describe('visual-ci test explains the demo regression (real Chromium)', () => {
     expect(stderr).toContain('h1: color rgb(56, 189, 248) -> rgb(244, 63, 94)');
   }, 60000);
 
-  it('explain disabled: the regions are still listed, as unavailable', async () => {
+  it('explain disabled ("off" means off): no changes.json, no explanation, no line, no column', async () => {
     writeConfig({ explain: false });
     try {
-      const { code, stdout } = await runCli(['-r', 'regressed_off']);
+      // An older file at that path (a reused run id) goes too.
+      fs.mkdirSync(runDir('regressed_off'), { recursive: true });
+      fs.writeFileSync(changesOf('regressed_off'), 'LEFT OVER');
+      const { code, stdout } = await runCli(['-r', 'regressed_off', '--json', 'off.json']);
       expect(code).toBe(1);
-      const doc = readChangesFile(changesOf('regressed_off'));
-      expect(doc).toMatchObject({ status: 'unavailable', unavailable_reason: 'explain-disabled' });
-      expect(doc.regions.length).toBeGreaterThan(0);
-      expect(doc.regions.every((r) => r.changes.length === 0)).toBe(true);
-      expect(stdout).toContain('what changed: not available (explain-disabled)');
+      expect(fs.existsSync(changesOf('regressed_off'))).toBe(false);
+      expect(fs.readdirSync(runDir('regressed_off')).filter((f) => f.endsWith('.json')).sort()).toEqual(['run.json']);
+      expect(stdout).not.toMatch(/what changed|h1: color/);
+      expect(stdout).toMatch(/\[FAIL\] \/ @ desktop[^\n]*\n\n/); // nothing under the [FAIL] line
+      const result = JSON.parse(fs.readFileSync(path.join(workDir, 'off.json'), 'utf8'));
+      expect(result.snapshots[0]).toMatchObject({ status: 'DIFF', explanation: null });
+      const manifest = JSON.parse(fs.readFileSync(path.join(runDir('regressed_off'), 'run.json'), 'utf8'));
+      expect(manifest.snapshots[0]).toMatchObject({ changes: null, changes_sha256: null, styles: null, baseline_styles: null });
+      expect(fs.readFileSync(path.join(runDir('regressed_off'), 'summary.md'), 'utf8')).not.toContain('What changed');
     } finally {
       writeConfig();
     }

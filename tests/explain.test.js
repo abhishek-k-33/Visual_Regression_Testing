@@ -335,7 +335,6 @@ describe('explainChanges: status and availability', () => {
   it.each([
     ['no baseline sidecar', { baseline: null, current: b }, 'no-baseline-styles'],
     ['no current sidecar', { baseline: a, current: null }, 'no-current-styles'],
-    ['explain disabled', { baseline: a, current: b, unavailableReason: 'explain-disabled' }, 'explain-disabled'],
     ['a baseline sidecar of another PNG', { baseline: null, current: b, unavailableReason: 'baseline-styles-mismatch' }, 'baseline-styles-mismatch']
   ])('%s: unavailable, regions still listed without entries', (_label, input, reason) => {
     const doc = explainChanges({ regions: regionsOf([[0, 0, 100, 40]]), image: IMAGE, ...input });
@@ -345,8 +344,9 @@ describe('explainChanges: status and availability', () => {
     expect(summaryLines(doc)).toEqual([`what changed: not available (${reason})`]);
   });
 
-  it('unavailableChanges refuses an unknown reason', () => {
+  it('unavailableChanges refuses an unknown reason (explain-disabled is not one: "off" writes nothing)', () => {
     expect(() => unavailableChanges(regionsOf([]), IMAGE, 'nope')).toThrow(/unknown reason/);
+    expect(() => unavailableChanges(regionsOf([]), IMAGE, 'explain-disabled')).toThrow(/unknown reason/);
   });
 
   it('more than 20 regions: regions_truncated', () => {
@@ -405,7 +405,7 @@ describe('caps and serialisation', () => {
   });
 
   it('serializeChanges keeps boxes on one line and is plain JSON', () => {
-    const doc = unavailableChanges(regionsOf([[1, 2, 3, 4]]), IMAGE, 'explain-disabled');
+    const doc = unavailableChanges(regionsOf([[1, 2, 3, 4]]), IMAGE, 'no-baseline-styles');
     const text = serializeChanges(doc);
     expect(text).toContain('"box": [1, 2, 3, 4]');
     expect(JSON.parse(text)).toEqual(doc);
@@ -434,7 +434,8 @@ describe('validateChanges', () => {
     ['a duplicate region id', (d) => { d.regions.push({ ...d.regions[0] }); }, /used twice/],
     ['a hint on a style entry', (d) => { d.regions[0].changes[0].hint = 'image'; }, /hint/],
     ['a cause without a move', (d) => { d.regions[0].changes[0].cause = { selector: 'p', kind: 'text' }; }, /move must be set/],
-    ['entries while unavailable', (d) => { d.status = 'unavailable'; d.unavailable_reason = 'explain-disabled'; }, /must be empty/],
+    ['entries while unavailable', (d) => { d.status = 'unavailable'; d.unavailable_reason = 'no-current-styles'; }, /must be empty/],
+    ['the reason explain-disabled (never written)', (d) => { d.status = 'unavailable'; d.unavailable_reason = 'explain-disabled'; d.regions[0].changes = []; }, /unavailable_reason/],
     ['a negative pixel count', (d) => { d.regions[0].pixels = -1; }, /pixels/],
     ['a non-object', () => 'x', /must be an object/]
   ])('refuses %s', (_label, mutate, message) => {
