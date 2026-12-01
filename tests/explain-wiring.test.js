@@ -255,6 +255,19 @@ describe('explainSnapshot', () => {
     expect(out.warning).toBeNull();
   });
 
+  it('readChangesFile ignores unknown keys (a later v1 may add fields) but not invalid known ones', () => {
+    const file = path.join(tmp, 'future.changes.json');
+    const doc = {
+      schema: 'visual-ci-changes', version: 1, status: 'unexplained', unavailable_reason: null, future_field: [1],
+      image: { width: 1, height: 1, baseline_height: 1, current_height: 1 }, page_height_change: null,
+      regions: [], regions_truncated: false, styles_truncated: false
+    };
+    fs.writeFileSync(file, JSON.stringify(doc));
+    expect(readChangesFile(file)).toEqual(doc);
+    fs.writeFileSync(file, JSON.stringify({ ...doc, status: 'explained' }));
+    expect(() => readChangesFile(file)).toThrow(/status/);
+  });
+
   it('readChangesFile refuses symlinks and oversized files', () => {
     const big = path.join(tmp, 'big.json');
     fs.writeFileSync(big, ' '.repeat(256 * 1024 + 1));
