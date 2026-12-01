@@ -30,10 +30,21 @@ describe('explain config (review fixes)', () => {
     expect(validateConfig({ ...base, explain: true }).explain).toEqual(EXPLAIN_DEFAULTS);
   });
 
-  it('warns about an unknown key instead of failing', () => {
+  it('warns about an unknown key next to "enabled" instead of failing', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(validateExplain({ enable: false, maxElements: 10 })).toEqual({ enabled: true, maxElements: 10, timeoutMs: 5000 });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('unknown key "explain.enable" is ignored'));
+    expect(validateExplain({ enabled: true, colour: 'red', maxElements: 10 })).toEqual({ enabled: true, maxElements: 10, timeoutMs: 5000 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('unknown key "explain.colour" is ignored'));
+  });
+
+  // Turning collection off is a privacy choice: a typo must not silently leave it on.
+  it.each([['enable'], ['disabled'], ['disable'], ['Enabled'], ['ENABLED'], ['enabeld'], ['enabld'], ['isEnabled']])(
+    'refuses "%s", a near-miss of "enabled"', (key) => {
+      expect(() => validateExplain({ [key]: false })).toThrow(`unknown key "explain.${key}": did you mean "enabled"?`);
+      expect(() => validateExplain({ enabled: false, [key]: false })).toThrow('did you mean "enabled"?');
+    });
+
+  it('refuses any unknown key when "enabled" is not given', () => {
+    expect(() => validateExplain({ maxElements: 10, off: true })).toThrow('unknown key "explain.off"');
   });
 
   it.each([[0], [99], [60001], [1.5], ['5000']])('refuses timeoutMs %j', (timeoutMs) => {
