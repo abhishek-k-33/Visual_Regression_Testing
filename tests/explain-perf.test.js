@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { matchElements } from '../src/cli/explain/match.js';
-import { explainChanges, ExplainTimeoutError } from '../src/cli/explain/explain.js';
+import { explainChanges, ExplainTimeoutError, fitChanges, serializeChanges } from '../src/cli/explain/explain.js';
+import { validateChanges, CHANGES_LIMITS } from '../src/shared/schemas.js';
 import { explainSnapshot } from '../src/cli/explain/snapshot.js';
 import { serializeStyles } from '../src/cli/styles/sidecar.js';
 import { perfShape, diffImageWith } from './helpers/explain-fixtures.js';
@@ -107,5 +108,45 @@ describe('near-linear work', () => {
     const { value: doc, ms } = time(() => explainChanges({ regions, baseline, current, image }));
     expect(doc.status).toBe('explained');
     expect(ms).toBeLessThan(300);
+  });
+});
+
+describe('fitChanges is bounded', () => {
+  // The reviewer's worst case: 20 regions x 10 entries, every string 200 characters that
+  // JSON doubles (") or UTF-8 quadruples (emoji): about 3.3 MB to bring under 256 KB.
+  const worst = (char) => {
+    const v = char.repeat(200 / char.length);
+    const change = () => ({
+      kind: 'style', selector: v, tag: 'div',
+      props: Array.from({ length: 15 }, (_, i) => ({ name: `p${'abcdefghijklmno'[i]}`, from: v, to: v })), props_more: 0,
+      text: { from: v, to: v }, box: { from: [1, 2, 3, 4], to: [5, 6, 7, 8] }, move: { dx: 1, dy: 2 },
+      cause: { selector: v, prop: 'margin-top', from: v, to: v }, hint: null
+    });
+    return {
+      schema: 'visual-ci-changes', version: 1, status: 'explained', unavailable_reason: null,
+      image: { width: 1, height: 1, baseline_height: 1, current_height: 1 }, page_height_change: null,
+      regions: Array.from({ length: 20 }, (_, i) => ({ id: i + 1, box: [0, 0, 1, 1], pixels: 1, more: 0, changes: Array.from({ length: 10 }, change) })),
+      regions_truncated: false, styles_truncated: false
+    };
+  };
+
+  it.each(['"', '😀', 'a'])('%s: a few serialisations, well under a second, and the result fits', (char) => {
+    const doc = worst(char);
+    validateChanges(doc);
+    const stats = {};
+    const { value: { doc: fitted, text }, ms } = time(() => fitChanges(doc, CHANGES_LIMITS.maxBytes, { stats }));
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(CHANGES_LIMITS.maxBytes);
+    expect(text).toBe(serializeChanges(fitted));
+    validateChanges(fitted);
+    expect(fitted.regions.reduce((n, r) => n + r.changes.length + r.more, 0)).toBe(200);
+    expect(stats.serializations).toBeLessThanOrEqual(6);
+    expect(ms).toBeLessThan(1000);
+    // As much as fits is kept: one more entry would not have fitted.
+    expect(Buffer.byteLength(text)).toBeGreaterThan(CHANGES_LIMITS.maxBytes * 0.9);
+  });
+
+  it('checks the deadline', () => {
+    let t = 0;
+    expect(() => fitChanges(worst('"'), CHANGES_LIMITS.maxBytes, { deadline: 1, now: () => (t += 1), timeoutMs: 5 })).toThrow(ExplainTimeoutError);
   });
 });
