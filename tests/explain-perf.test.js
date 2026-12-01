@@ -65,7 +65,7 @@ describe('the deadline is checked inside the work', () => {
       }));
       // Reading and validating two 10000-element sidecars is outside the deadline's work
       // but inside this bound.
-      expect(ms).toBeLessThan(3000);
+      expect(ms).toBeLessThan(1500);
       if (out.warning) {
         expect(out.warning).toMatch(/took longer than 100 ms/);
         expect(out.changesPath).toBeNull();

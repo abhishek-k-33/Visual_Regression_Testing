@@ -9,12 +9,17 @@
  *      unpaired current element of the same tag: an element was inserted before it and
  *      shifted the :nth-of-type indexes, so pass 2 pairs it by its text instead;
  *   2. the same tag and the same (non-empty) own text, in document order;
- *   3. the same tag, nearest box centre within `maxDistance` px (greedy, document order).
+ *   3. the same tag, nearest box centre within `maxDistance` px (greedy, document order),
+ *      among at most `maxPerCell` candidates per grid cell (a pile of identical elements
+ *      at one spot can't make it quadratic; the rest stay unpaired).
+ *
+ * `tick` (optional) is called every 256 steps of every pass: explain's deadline check,
+ * which throws to stop. `stats` (optional) counts pass 3's distance computations.
  *
  * Pure: no imports.
  */
 
-export const MATCH_DEFAULTS = Object.freeze({ maxDistance: 150 });
+export const MATCH_DEFAULTS = Object.freeze({ maxDistance: 150, maxPerCell: 32 });
 
 const centre = (box) => [box[0] + box[2] / 2, box[1] + box[3] / 2];
 
@@ -32,7 +37,13 @@ function push(map, key, value) {
  * @returns {{ pairs: [number, number][], baseToCur: Int32Array, curToBase: Int32Array,
  *   baselineOnly: number[], currentOnly: number[] }} element indexes; -1 = unpaired
  */
-export function matchElements(baseline, current, { maxDistance = MATCH_DEFAULTS.maxDistance } = {}) {
+export function matchElements(baseline, current, {
+  maxDistance = MATCH_DEFAULTS.maxDistance, maxPerCell = MATCH_DEFAULTS.maxPerCell, tick = () => {}, stats = null
+} = {}) {
+  let steps = 0;
+  const step = () => {
+    if ((++steps & 255) === 0) tick();
+  };
   const B = baseline.elements;
   const C = current.elements;
   const baseToCur = new Int32Array(B.length).fill(-1);
@@ -55,6 +66,7 @@ export function matchElements(baseline, current, { maxDistance = MATCH_DEFAULTS.
   C.forEach((el, i) => push(bySelector, el.sel, i));
   const used = new Map(); // selector -> how many current elements of it are taken
   B.forEach((el, b) => {
+    step();
     const list = bySelector.get(el.sel);
     if (!list) return;
     const k = used.get(el.sel) || 0;
@@ -77,6 +89,7 @@ export function matchElements(baseline, current, { maxDistance = MATCH_DEFAULTS.
   });
   const textUsed = new Map();
   B.forEach((el, b) => {
+    step();
     if (baseToCur[b] !== -1) return;
     const key = textKey(el);
     const list = key && byText.get(key);
@@ -96,9 +109,14 @@ export function matchElements(baseline, current, { maxDistance = MATCH_DEFAULTS.
     C.forEach((el, i) => {
       if (curToBase[i] !== -1) return;
       const [x, y] = centre(el.box);
-      push(grid, `${el.tag}\u0000${cellOf(x)}\u0000${cellOf(y)}`, i);
+      const key = `${el.tag}\u0000${cellOf(x)}\u0000${cellOf(y)}`;
+      const list = grid.get(key);
+      if (!list) grid.set(key, [i]);
+      else if (list.length < maxPerCell) list.push(i);
     });
+    let comparisons = 0;
     B.forEach((el, b) => {
+      step();
       if (baseToCur[b] !== -1) return;
       const [x, y] = centre(el.box);
       const gx = cellOf(x);
@@ -110,7 +128,9 @@ export function matchElements(baseline, current, { maxDistance = MATCH_DEFAULTS.
           const list = grid.get(`${el.tag}\u0000${gx + dx}\u0000${gy + dy}`);
           if (!list) continue;
           for (const c of list) {
+            step();
             if (curToBase[c] !== -1) continue;
+            comparisons++;
             const [cx, cy] = centre(C[c].box);
             const d = Math.hypot(cx - x, cy - y);
             if (d <= bestDistance && (best === -1 || d < bestDistance || c < best)) {
@@ -122,6 +142,7 @@ export function matchElements(baseline, current, { maxDistance = MATCH_DEFAULTS.
       }
       if (best !== -1) pair(b, best);
     });
+    if (stats) stats.pass3Comparisons = (stats.pass3Comparisons || 0) + comparisons;
   }
 
   const pairs = [];

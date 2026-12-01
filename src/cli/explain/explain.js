@@ -53,6 +53,8 @@ export class ExplainTimeoutError extends Error {
 
 const EPS = 0.5; // px: smaller box differences are rounding
 const CAUSE_TOLERANCE = 1; // px
+const MAX_SIBLING_SCAN = 64; // earlier siblings looked at for a cause, from where the moved group starts
+const MAX_ANCESTOR_WALK = 64; // ancestors looked at for an inherited style change
 const MEDIA_TAGS = new Set(['img', 'svg', 'video', 'picture']);
 const INHERITED = new Set([
   'color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height',
@@ -93,16 +95,21 @@ const intersects = (box, r) => box[0] < r[0] + r[2] && box[0] + box[2] > r[0] &&
 function indexSide(doc) {
   const col = new Map(doc.props.map((name, i) => [name, i]));
   const children = new Map();
+  const siblingIndex = new Int32Array(doc.elements.length); // position in its parent's children
   doc.elements.forEach((el, i) => {
     const list = children.get(el.p);
-    if (list) list.push(i);
-    else children.set(el.p, [i]);
+    if (list) {
+      siblingIndex[i] = list.length;
+      list.push(i);
+    } else {
+      children.set(el.p, [i]);
+    }
   });
   const value = (i, name) => {
     const j = col.get(name);
     return j === undefined ? undefined : doc.styles[doc.elements[i].s][j];
   };
-  return { doc, el: doc.elements, col, children, value };
+  return { doc, el: doc.elements, col, children, siblingIndex, value };
 }
 
 /** Empty document for a status without regions' entries. */
@@ -143,20 +150,32 @@ export function unavailableChanges(found, image, reason) {
  * @param {string|null} [input.unavailableReason] - Set by the caller when a sidecar was refused
  * @param {number} [input.deadline=Infinity] - Date.now() value after which ExplainTimeoutError is thrown
  * @param {number} [input.timeoutMs] - Only for the error message
- * @param {() => number} [input.now=Date.now]
+ * @param {() => number} [input.now=Date.now] - Read every 256 steps of every loop
+ * @param {object} [input.stats] - When given, counts causeCalls and siblingSteps (and
+ *   matchElements' pass3Comparisons): for tests of the work's complexity
  * @returns {object} A visual-ci-changes v1 document (not yet size-fitted: see fitChanges)
  */
-export function explainChanges({ regions: found, baseline, current, image, unavailableReason = null, deadline = Infinity, timeoutMs, now = Date.now }) {
+export function explainChanges({ regions: found, baseline, current, image, unavailableReason = null, deadline = Infinity, timeoutMs, now = Date.now, stats = null }) {
   if (unavailableReason) return unavailableChanges(found, image, unavailableReason);
   if (!baseline) return unavailableChanges(found, image, 'no-baseline-styles');
   if (!current) return unavailableChanges(found, image, 'no-current-styles');
   const timeout = () => {
     if (now() > deadline) throw new ExplainTimeoutError(timeoutMs);
   };
+  // Every loop over elements calls step(): the deadline is checked every 256 steps, so a
+  // huge or hostile page stops in time instead of finishing late.
+  let steps = 0;
+  const step = () => {
+    if ((++steps & 255) === 0) timeout();
+  };
+  const count = (name, n = 1) => {
+    if (stats) stats[name] = (stats[name] || 0) + n;
+  };
 
+  timeout();
   const B = indexSide(baseline);
   const C = indexSide(current);
-  const match = matchElements(baseline, current);
+  const match = matchElements(baseline, current, { tick: timeout, stats });
   const { baseToCur, curToBase } = match;
   timeout();
 
@@ -234,15 +253,91 @@ export function explainChanges({ regions: found, baseline, current, image, unava
   };
   const near = (a, b) => Math.abs(a - b) <= CAUSE_TOLERANCE;
 
+  /**
+   * The children of `parent` grouped by how they moved relative to it (along `axis`):
+   * groupStart[k] is the position of the first sibling of the run of consecutive siblings
+   * that moved like sibling k. Built once per parent and axis (linear), so finding where
+   * a pushed group starts costs nothing per element.
+   */
+  const groupCache = new Map();
+  function groupStarts(parent, axis) {
+    const key = `${parent}:${axis}`;
+    let starts = groupCache.get(key);
+    if (starts) return starts;
+    const siblings = C.children.get(parent) || [];
+    starts = new Int32Array(siblings.length);
+    const up = delta(parent);
+    let previous = null;
+    siblings.forEach((s, k) => {
+      step();
+      const d = delta(s);
+      const rel = d && up ? (axis === 'y' ? d.dy - up.dy : d.dx - up.dx) : null;
+      starts[k] = k > 0 && rel !== null && previous !== null && Math.abs(rel - previous) < EPS ? starts[k - 1] : k;
+      previous = rel;
+    });
+    count('siblingSteps', siblings.length);
+    groupCache.set(key, starts);
+    return starts;
+  }
+
+  /** A cause among the earlier siblings of the group starting at position `start`. */
+  const siblingCauseCache = new Map();
+  function siblingCause(parent, axis, start, target) {
+    const key = `${parent}:${axis}:${start}`;
+    if (siblingCauseCache.has(key)) return siblingCauseCache.get(key);
+    const siblings = C.children.get(parent) || [];
+    let found = null;
+    for (let k = start - 1; k >= 0 && k >= start - MAX_SIBLING_SCAN && !found; k--) {
+      step();
+      count('siblingSteps');
+      const s = siblings[k];
+      const sel = clip(C.el[s].sel);
+      const sb = curToBase[s];
+      if (sb === -1) {
+        const size = C.el[s].box[axis === 'y' ? 3 : 2];
+        if (near(size, target)) found = { selector: sel, kind: 'added' };
+        continue;
+      }
+      for (const name of SIBLING_PROPS[axis]) {
+        const p = propDelta(s, name);
+        if (p && near(p.delta, target)) {
+          found = { selector: sel, prop: name, from: clip(p.from), to: clip(p.to) };
+          break;
+        }
+      }
+      if (found) break;
+      const sd = delta(s);
+      const grow = axis === 'y' ? sd.dh : sd.dw;
+      if (Math.abs(grow) >= EPS && near(grow, target)) {
+        const be = B.el[sb];
+        const ce = C.el[s];
+        const textKnown = be.t !== undefined && ce.t !== undefined;
+        if (textKnown && be.t !== ce.t) {
+          found = { selector: sel, kind: 'text' };
+        } else {
+          const i = axis === 'y' ? 3 : 2;
+          found = { selector: sel, prop: axis === 'y' ? 'height' : 'width', from: `${round2(be.box[i])}px`, to: `${round2(ce.box[i])}px` };
+        }
+      }
+    }
+    siblingCauseCache.set(key, found);
+    return found;
+  }
+
   /** Why paired element c moved, or null. */
+  const causeCache = new Map();
   function findCause(c) {
+    if (causeCache.has(c)) return causeCache.get(c);
+    count('causeCalls');
+    let result = null;
     let node = c;
     for (let depth = 0; node !== -1 && depth < 64; depth++) {
+      step();
       const own = delta(node);
-      if (!own) return null;
+      if (!own) break;
       const parent = C.el[node].p;
       const up = delta(parent);
-      if (!up) return null;
+      if (!up) break;
       const rel = { y: own.dy - up.dy, x: own.dx - up.dx };
       const axis = Math.abs(rel.y) >= EPS ? 'y' : Math.abs(rel.x) >= EPS ? 'x' : null;
       if (!axis) {
@@ -256,47 +351,34 @@ export function explainChanges({ regions: found, baseline, current, image, unava
       if (node !== c && Math.abs(grew) >= EPS && near(-grew / 2, target)) {
         const i = axis === 'y' ? 3 : 2;
         const b = curToBase[node];
-        return { selector: clip(C.el[node].sel), prop: axis === 'y' ? 'height' : 'width', from: `${round2(B.el[b].box[i])}px`, to: `${round2(C.el[node].box[i])}px` };
+        result = { selector: clip(C.el[node].sel), prop: axis === 'y' ? 'height' : 'width', from: `${round2(B.el[b].box[i])}px`, to: `${round2(C.el[node].box[i])}px` };
+        break;
       }
       for (const name of SELF_PROPS[axis]) {
         const p = propDelta(node, name);
-        if (p && near(p.delta, target)) return { selector: clip(C.el[node].sel), prop: name, from: clip(p.from), to: clip(p.to) };
-      }
-      const siblings = C.children.get(parent) || [];
-      for (let k = siblings.indexOf(node) - 1; k >= 0; k--) {
-        const s = siblings[k];
-        const sel = clip(C.el[s].sel);
-        const sb = curToBase[s];
-        if (sb === -1) {
-          const size = C.el[s].box[axis === 'y' ? 3 : 2];
-          if (near(size, target)) return { selector: sel, kind: 'added' };
-          continue;
-        }
-        for (const name of SIBLING_PROPS[axis]) {
-          const p = propDelta(s, name);
-          if (p && near(p.delta, target)) return { selector: sel, prop: name, from: clip(p.from), to: clip(p.to) };
-        }
-        const sd = delta(s);
-        const grow = axis === 'y' ? sd.dh : sd.dw;
-        if (Math.abs(grow) >= EPS && near(grow, target)) {
-          const be = B.el[sb];
-          const ce = C.el[s];
-          const textKnown = be.t !== undefined && ce.t !== undefined;
-          if (textKnown && be.t !== ce.t) return { selector: sel, kind: 'text' };
-          const dim = axis === 'y' ? 'height' : 'width';
-          const i = axis === 'y' ? 3 : 2;
-          return { selector: sel, prop: dim, from: `${round2(be.box[i])}px`, to: `${round2(ce.box[i])}px` };
+        if (p && near(p.delta, target)) {
+          result = { selector: clip(C.el[node].sel), prop: name, from: clip(p.from), to: clip(p.to) };
+          break;
         }
       }
+      if (result) break;
+      // Earlier siblings that moved the same way were pushed too: look before their group.
+      const start = groupStarts(parent, axis)[C.siblingIndex[node]];
+      result = siblingCause(parent, axis, start, target);
+      if (result) break;
       if (parent !== -1) {
         for (const name of PARENT_PROPS[axis]) {
           const p = propDelta(parent, name);
-          if (p && near(p.delta, target)) return { selector: clip(C.el[parent].sel), prop: name, from: clip(p.from), to: clip(p.to) };
+          if (p && near(p.delta, target)) {
+            result = { selector: clip(C.el[parent].sel), prop: name, from: clip(p.from), to: clip(p.to) };
+            break;
+          }
         }
       }
-      return null;
+      break;
     }
-    return null;
+    causeCache.set(c, result);
+    return result;
   }
 
   /** The unexplained hint for a current element (or a baseline one when c is -1). */
@@ -322,7 +404,10 @@ export function explainChanges({ regions: found, baseline, current, image, unava
   const currentAnchor = (entry) => {
     if (entry.c !== -1) return entry.c;
     // removed: the nearest baseline ancestor that still exists
-    for (let p = B.el[entry.b].p; p !== -1; p = B.el[p].p) if (baseToCur[p] !== -1) return baseToCur[p];
+    for (let p = B.el[entry.b].p; p !== -1; p = B.el[p].p) {
+      step();
+      if (baseToCur[p] !== -1) return baseToCur[p];
+    }
     return -1;
   };
 
@@ -334,6 +419,7 @@ export function explainChanges({ regions: found, baseline, current, image, unava
     const entries = new Map(); // key -> { change, b, c, allProps? }
     const touchedC = [];
     C.el.forEach((el, c) => {
+      step();
       if (!intersects(el.box, r)) return;
       touchedC.push(c);
       const b = curToBase[c];
@@ -348,6 +434,7 @@ export function explainChanges({ regions: found, baseline, current, image, unava
       }
     });
     B.el.forEach((el, b) => {
+      step();
       if (!intersects(el.box, r)) return;
       const c = baseToCur[b];
       if (c !== -1) {
@@ -379,6 +466,7 @@ export function explainChanges({ regions: found, baseline, current, image, unava
       // ancestor that still exists, inclusive). Ancestors above a marked one are marked.
       let a = entry.c !== -1 ? C.el[entry.c].p : currentAnchor(entry);
       while (a !== -1 && !hasChangedInside.has(a)) {
+        step();
         hasChangedInside.add(a);
         a = C.el[a].p;
       }
@@ -387,8 +475,10 @@ export function explainChanges({ regions: found, baseline, current, image, unava
     // Inherited style changes an ancestor made identically are the ancestor's.
     const byCurrent = new Map(list.filter((e) => e.c !== -1).map((e) => [e.c, e]));
     list = list.filter(({ change, c, allProps }) => {
+      step();
       if (change.kind !== 'style' || c === -1 || !allProps.every((p) => INHERITED.has(p.name))) return true;
-      for (let a = C.el[c].p; a !== -1; a = C.el[a].p) {
+      for (let a = C.el[c].p, depth = 0; a !== -1 && depth < MAX_ANCESTOR_WALK; a = C.el[a].p, depth++) {
+        step();
         const anc = byCurrent.get(a);
         if (!anc || anc.change.kind !== 'style') continue;
         const same = allProps.every((p) => anc.allProps.some((q) => q.name === p.name && q.from === p.from && q.to === p.to));
@@ -397,14 +487,13 @@ export function explainChanges({ regions: found, baseline, current, image, unava
       return true;
     });
 
-    for (const { change, c } of list) {
-      if (change.move && c !== -1) change.cause = findCause(c);
-    }
-
     if (list.length === 0) {
       // Nothing changed in the styles: say which elements are there, and why that may be.
       const touched = new Set(touchedC);
-      const leaves = touchedC.filter((c) => !(C.children.get(c) || []).some((k) => touched.has(k)));
+      const leaves = touchedC.filter((c) => {
+        step();
+        return !(C.children.get(c) || []).some((k) => touched.has(k));
+      });
       const media = leaves.filter(isMedia);
       const picks = media.length ? media : leaves.sort((x, y) => area(C.el[x].box) - area(C.el[y].box)).slice(0, 1);
       for (const c of picks) {
@@ -418,7 +507,12 @@ export function explainChanges({ regions: found, baseline, current, image, unava
 
     const sizeOf = (e) => (e.c !== -1 ? area(C.el[e.c].box) : e.b !== -1 ? area(B.el[e.b].box) : Infinity);
     list.sort((x, y) => KIND_ORDER[x.change.kind] - KIND_ORDER[y.change.kind] || sizeOf(x) - sizeOf(y) || x.c - y.c || x.b - y.b);
-    region.changes = list.slice(0, CHANGES_LIMITS.maxChangesPerRegion).map((e) => e.change);
+    const kept = list.slice(0, CHANGES_LIMITS.maxChangesPerRegion);
+    // Causes only for what is shown (findCause is cached per element).
+    for (const { change, c } of kept) {
+      if (change.move && c !== -1) change.cause = findCause(c);
+    }
+    region.changes = kept.map((e) => e.change);
     region.more = Math.max(0, list.length - CHANGES_LIMITS.maxChangesPerRegion);
   });
 
