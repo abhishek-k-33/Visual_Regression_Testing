@@ -34,6 +34,16 @@ describe('a 1.1.0 run (styles sidecars) imports with the 1.0.0 importer', () => 
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  it('the vendored 1.0.0 importer uses current code only for the database rows (and config, unused)', () => {
+    const dir = path.resolve('tests/fixtures/importer-1.0.0');
+    const fromSrc = fs.readdirSync(dir).flatMap((file) => fs.readFileSync(path.join(dir, file), 'utf8')
+      .split('\n').filter((line) => /^import .* from '\.\.\//.test(line)).map((line) => `${file}: ${line.replace(/^import .* from /, '')}`));
+    expect(fromSrc.sort()).toEqual([
+      "importRuns.js: '../../../src/server/db.js';",
+      "paths.js: '../../../src/cli/config.js';"
+    ]);
+  });
+
   it('the fixture really carries the 1.1.0 additions', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(RUN_DIR, 'run.json'), 'utf8'));
     expect(manifest.version).toBe(1);

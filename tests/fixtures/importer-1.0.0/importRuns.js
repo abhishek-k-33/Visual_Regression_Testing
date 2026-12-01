@@ -1,23 +1,23 @@
 // VENDORED: src/server/importRuns.js exactly as released in visual-ci 1.0.0
 // (`git show v1.0.0:src/server/importRuns.js`), so tests/import-compat.test.js keeps
 // proving that runs written by newer versions still import into a 1.0.0 dashboard,
-// however the current importer changes. Do not edit, except for the five relative
-// imports below, which point at the current modules: the parts the importer uses
-// (getSnapshotFilename, the MANIFEST_* constants, toSqliteTimestamp, createSnapshot,
-// createTestRun, getTestRunById, recalculateRunStatus, isInside, UNSAFE_CHARS,
-// sanitizeForDisplay) behave as they did in 1.0.0.
-// Regenerate: git show v1.0.0:src/server/importRuns.js, re-apply this header and the imports.
+// however the current code changes. Its helpers are vendored next to it (naming.js,
+// manifest.js, text.js, paths.js, each with its own header); only the database
+// functions come from the current src/server/db.js (createSnapshot, createTestRun,
+// getTestRunById, recalculateRunStatus: unchanged since 1.0.0, and the compat test
+// checks the rows they write). Do not edit apart from the import lines.
+// Regenerate: git show v1.0.0:<path>, re-apply these headers and imports.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import yauzl from 'yauzl';
-import { getSnapshotFilename } from '../../../src/cli/naming.js';
-import { MANIFEST_FILENAME, MANIFEST_SCHEMA, MANIFEST_VERSION, toSqliteTimestamp } from '../../../src/cli/manifest.js';
+import { getSnapshotFilename } from './naming.js';
+import { MANIFEST_FILENAME, MANIFEST_SCHEMA, MANIFEST_VERSION, toSqliteTimestamp } from './manifest.js';
 import { createSnapshot, createTestRun, getTestRunById, recalculateRunStatus } from '../../../src/server/db.js';
-import { isInside } from '../../../src/server/paths.js';
-import { UNSAFE_CHARS, sanitizeForDisplay } from '../../../src/shared/text.js';
+import { isInside } from './paths.js';
+import { UNSAFE_CHARS, sanitizeForDisplay } from './text.js';
 
 /**
  * Imports test runs recorded elsewhere (typically the `visual-regression-diffs` artifact
