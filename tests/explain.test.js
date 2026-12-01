@@ -7,6 +7,7 @@ import {
 import { headline, summaryLines, explanationSummary, shortSelector, propNames } from '../src/cli/explain/format.js';
 import { validateChanges, CHANGES_LIMITS, SchemaError } from '../src/shared/schemas.js';
 import { sidecar, maskWith, diffImageWith, IMAGE } from './helpers/explain-fixtures.js';
+import { STYLE_PROPERTIES } from '../src/cli/styles/properties.js';
 
 // "What changed" (B2): the pure modules. Synthetic sidecars and masks, no browser.
 
@@ -177,12 +178,19 @@ describe('explainChanges: classifications', () => {
     }]);
   });
 
-  it('only compares the properties both sidecars recorded', () => {
+  it('only compares the properties both sidecars recorded, and says so when nothing else explains it (review #12)', () => {
     const props = ['color', 'margin-top'];
     const a = sidecar([body(), h1({ color: 'red' })], { props: ['color', 'margin-top', 'opacity'] });
     const b = sidecar([body(), h1({ color: 'red', 'font-size': '99px' })], { props: ['font-size', ...props] });
     const doc = explain([[20, 15, 50, 10]], a, b);
-    expect(doc.regions[0].changes[0].kind).toBe('unexplained');
+    expect(doc.regions[0].changes[0]).toMatchObject({ kind: 'unexplained', hint: 'property-lists-differ' });
+    expect(summaryLines(doc)[0]).toMatch(/record different properties/);
+    // The reviewer's case: the baseline was recorded without `color`.
+    const noColor = STYLE_PROPERTIES.filter((n) => n !== 'color');
+    const c = explain([[0, 0, 300, 40]], sidecar([body(), h1()], { props: noColor }), sidecar([body(), h1({ color: 'rgb(255, 0, 0)' })]));
+    expect(c.regions[0].changes[0]).toMatchObject({ kind: 'unexplained', hint: 'property-lists-differ' });
+    // With the same lists, the plain hint.
+    expect(explain([[20, 15, 50, 10]], sidecar([body(), h1()]), sidecar([body(), h1()])).regions[0].changes[0].hint).toBe('font-or-rendering');
   });
 
   it('a margin change moves what follows: moved, with the margin as cause', () => {
@@ -698,7 +706,7 @@ describe('format never throws on a document validateChanges accepts', () => {
   const texts = [null, { from: 'a', to: 'b' }, { from: null, to: 'b' }, { from: 'a', to: null }];
   const moves = [null, { dx: 1.5, dy: -2 }];
   const causes = [null, { selector: 'p', prop: 'margin-top', from: '1px', to: '2px' }, { selector: 'p', kind: 'text' }, { selector: 'p', kind: 'added' }];
-  const hints = [null, 'image', 'canvas', 'font-or-rendering'];
+  const hints = [null, 'image', 'canvas', 'font-or-rendering', 'property-lists-differ'];
   const selectors = [['a', 'a'], [null, null]];
   const propsList = [[], [{ name: 'color', from: 'x', to: 'y' }]];
 
