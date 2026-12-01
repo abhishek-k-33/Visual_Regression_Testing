@@ -208,6 +208,21 @@ describe('explainChanges: classifications', () => {
     expect(doc.regions[0].changes[1].cause).toEqual({ selector: 'body > div.banner', kind: 'added' });
   });
 
+  it('the parent\'s padding comes before an added sibling, and out-of-flow siblings are never a cause (review #7)', () => {
+    const section = (pad) => ({ tag: 'section', sel: 'body > section', box: [0, 0, 800, 300], css: { 'padding-top': pad } });
+    const p = (y) => ({ tag: 'p', sel: 'body > section > p', p: 1, box: [0, y, 800, 40] });
+    const a = sidecar([body(), section('16px'), p(16)]);
+    const b = sidecar([body(), section('36px'), { tag: 'span', sel: 'body > section > span.badge', p: 1, box: [700, 0, 60, 20], css: { position: 'absolute' } }, p(36)]);
+    const doc = explain([[0, 0, 800, 100]], a, b);
+    const moved = doc.regions[0].changes.find((c) => c.selector === 'body > section > p');
+    expect(moved.cause).toEqual({ selector: 'body > section', prop: 'padding-top', from: '16px', to: '36px' });
+    // Without the padding change, the absolutely positioned badge still isn't the cause.
+    const c = sidecar([body(), section('16px'), { tag: 'span', sel: 'body > section > span.badge', p: 1, box: [700, 0, 60, 20], css: { position: 'absolute' } }, p(36)]);
+    expect(explain([[0, 0, 800, 100]], a, c).regions[0].changes.find((x) => x.selector === 'body > section > p').cause).toBeNull();
+    const fixed = sidecar([body(), section('16px'), { tag: 'div', sel: 'body > section > div', p: 1, box: [0, 0, 800, 20], css: { position: 'fixed' } }, p(36)]);
+    expect(explain([[0, 0, 800, 100]], a, fixed).regions[0].changes.find((x) => x.selector === 'body > section > p').cause).toBeNull();
+  });
+
   it('no cause when nothing before it changed by that amount', () => {
     const a = sidecar([body(), { tag: 'a', sel: 'body > a', box: [0, 40, 100, 30], t: 'Go' }]);
     const b = sidecar([body(), { tag: 'a', sel: 'body > a', box: [0, 90, 100, 30], t: 'Go' }]);
