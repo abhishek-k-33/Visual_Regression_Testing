@@ -490,14 +490,16 @@ describe('importRuns', () => {
     });
 
     it('413: too many entries (zip and folder)', async () => {
-      const entries = Array.from({ length: IMPORT_LIMITS.maxEntries + 1 }, (_, i) => ({ name: `f${i}.txt`, data: 'x', deflate: false }));
+      // Every entry counts against maxArchiveEntries (staged files against maxEntries:
+      // see import-entries.test.js).
+      const entries = Array.from({ length: IMPORT_LIMITS.maxArchiveEntries + 1 }, (_, i) => ({ name: `f${i}.txt`, data: 'x', deflate: false }));
       const err = await rejection(importRuns({ kind: 'zip', file: writeZip(path.join(work, 'many.zip'), entries) }, opts()));
       expect(err.status).toBe(413);
 
       const dir = path.join(work, 'many');
       fs.mkdirSync(dir);
       for (let i = 0; i < 6; i++) fs.writeFileSync(path.join(dir, `f${i}.txt`), 'x');
-      const err2 = await rejection(importRuns({ kind: 'dir', path: dir }, opts({ limits: { maxEntries: 5 } })));
+      const err2 = await rejection(importRuns({ kind: 'dir', path: dir }, opts({ limits: { maxArchiveEntries: 5 } })));
       expect(err2.status).toBe(413);
     });
 
