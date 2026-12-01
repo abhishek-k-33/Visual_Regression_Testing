@@ -45,7 +45,10 @@ import { UNSAFE_CHARS, sanitizeForDisplay } from '../shared/text.js';
  */
 
 export const IMPORT_LIMITS = Object.freeze({
-  maxEntries: 2000, // archive entries / directory entries visited
+  // Files staged (run.json and PNGs): what an import really has to handle. Since 1.1.0 a
+  // run folder also holds styles sidecars, which are not staged and don't count here.
+  maxEntries: 2000,
+  maxArchiveEntries: 20000, // every archive entry / directory entry visited (zip-bomb guard)
   maxFileBytes: 50 * 1024 * 1024, // per extracted image
   maxTotalBytes: 500 * 1024 * 1024, // all extracted files together
   maxManifestBytes: 1024 * 1024, // per run.json
@@ -142,6 +145,7 @@ function entrySegments(name) {
  * arrive (the per-file and the overall limit), and records it in `state`.
  */
 async function stageFile(source, parts, kind, state) {
+  countStaged(state);
   const dest = path.join(state.filesDir, ...parts);
   if (!isInside(dest, state.filesDir)) throw badInput(`Unsafe file name: ${show(parts.join('/'))}.`);
   const maxBytes = kind === 'manifest' ? state.limits.maxManifestBytes : state.limits.maxFileBytes;
@@ -184,8 +188,16 @@ async function stageFile(source, parts, kind, state) {
 
 function countEntry(state) {
   state.entries += 1;
-  if (state.entries > state.limits.maxEntries) {
-    throw tooLarge(`The input has more than ${state.limits.maxEntries} files and folders.`);
+  if (state.entries > state.limits.maxArchiveEntries) {
+    throw tooLarge(`The input has more than ${state.limits.maxArchiveEntries} files and folders.`);
+  }
+}
+
+/** Counts a file about to be staged against maxEntries. */
+function countStaged(state) {
+  state.staged += 1;
+  if (state.staged > state.limits.maxEntries) {
+    throw tooLarge(`The input has more than ${state.limits.maxEntries} run.json and PNG files.`);
   }
 }
 
@@ -221,8 +233,8 @@ async function stageZip(file, state) {
   }
 
   try {
-    if (zip.entryCount > state.limits.maxEntries) {
-      throw tooLarge(`The archive has ${zip.entryCount} entries; the limit is ${state.limits.maxEntries}.`);
+    if (zip.entryCount > state.limits.maxArchiveEntries) {
+      throw tooLarge(`The archive has ${zip.entryCount} entries; the limit is ${state.limits.maxArchiveEntries}.`);
     }
     for await (const entry of zip.eachEntry()) {
       countEntry(state);
@@ -696,7 +708,8 @@ export async function importRuns(source, { storageRoot, db, runId, limits: limit
     stagingDir,
     filesDir: path.join(stagingDir, 'files'),
     limits,
-    entries: 0,
+    entries: 0, // everything seen (maxArchiveEntries)
+    staged: 0, // files staged (maxEntries)
     totalBytes: 0,
     manifests: [],
     files: new Map() // staged path -> { sha256, header }

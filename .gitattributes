@@ -1,0 +1,4 @@
+# Computed-style sidecars written next to every screenshot (visual-ci "explain"):
+# machine-written, large and reviewed through the dashboard, not as text diffs.
+# `git diff --text` still shows them line by line (one element per line).
+*.styles.json -diff linguist-generated

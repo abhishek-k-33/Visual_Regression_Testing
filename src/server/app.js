@@ -48,7 +48,7 @@ app.use('/storage', (req, res, next) => {
   }
 
   // No dot-segments at all: blocks '..' and hidden folders such as an import's
-  // temporary runs/.import-* copy or a baseline's .x.png.<id>.bak backup.
+  // temporary runs/.import-* copy or a baseline's .vrt-<id>.bak backup.
   if (!SERVABLE_STORAGE_PATH.test(relPath) || relPath.split('/').some((seg) => seg.startsWith('.'))) {
     return res.status(403).type('text/plain').send('Access denied');
   }

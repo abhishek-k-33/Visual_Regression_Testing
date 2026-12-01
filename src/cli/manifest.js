@@ -13,6 +13,12 @@ import path from 'node:path';
  * Units: threshold_percentage and mismatch_percentage are both percentages (1 = 1%).
  * baseline_sha256 is the hash of the baseline that was compared, or 'none' if there
  * was no baseline; current_sha256/diff_sha256 let an importer verify the images.
+ *
+ * Optional since 1.1.0 (still version 1: readers ignore keys they don't know):
+ * styles / baseline_styles are the computed-style sidecars (<name>.styles.json) of the
+ * screenshot and of the compared baseline copy, relative to the run folder, with their
+ * hashes in styles_sha256 / baseline_styles_sha256; all four are null when there is no
+ * sidecar (explain disabled, or a baseline captured without one).
  */
 
 export const MANIFEST_SCHEMA = 'visual-ci-run';
@@ -84,12 +90,16 @@ export function buildRunManifest({
       diff_sha256: hashFile(r.diffPath),
       baseline_snapshot: relativeInside(runDir, r.baselineSnapshotPath, 'baseline copy'),
       baseline: relativeInside(baselinesDir, r.baselinePath, 'baseline'),
-      baseline_sha256: r.baselineSha256 || 'none'
+      baseline_sha256: r.baselineSha256 || 'none',
+      styles: relativeInside(runDir, r.stylesPath, 'styles sidecar'),
+      styles_sha256: hashFile(r.stylesPath),
+      baseline_styles: relativeInside(runDir, r.baselineStylesPath, 'baseline styles sidecar'),
+      baseline_styles_sha256: hashFile(r.baselineStylesPath)
     };
   });
 
   // Backstop for colliding file names (config validation should already prevent them)
-  for (const key of ['current', 'diff', 'baseline']) {
+  for (const key of ['current', 'diff', 'baseline', 'styles']) {
     const seen = new Set();
     for (const s of snapshots) {
       if (s[key] === null) continue;

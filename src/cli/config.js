@@ -3,6 +3,7 @@ import path from 'node:path';//helper function that glues folder names together 
 import { assertUniqueSnapshotFiles } from './naming.js';
 import { CliError } from './errors.js';
 import { toDisplayPath } from './display.js';
+import { STYLES_LIMITS } from '../shared/schemas.js';
 
 /**
  * Validates and normalizes visual regression test configuration.
@@ -127,14 +128,89 @@ export function validateConfig(config) {// when we use the export function that 
   // 6. Optional storageDir
   const storageDir = validateStorageDir(config.storageDir);
 
+  // 7. Optional explain (computed-style sidecars for "what changed")
+  const explain = validateExplain(config.explain);
+
   return {
     baseUrl: normalizedBaseUrl,
     routes: normalizedRoutes,
     viewports: normalizedViewports,
     maskSelectors: normalizedMaskSelectors,
     threshold: normalizedThreshold,
-    storageDir
+    storageDir,
+    explain
   };
+}
+
+/** Edit distance between two short strings (insertions, deletions, substitutions). */
+function editDistance(a, b) {
+  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+/** "enable", "disabled", "Enabled", "enabeld", "isEnabled"...: a misspelt "enabled". */
+function looksLikeEnabled(key) {
+  const lower = key.toLowerCase();
+  return lower.includes('enable') || lower.includes('disable') || editDistance(lower, 'enabled') <= 2;
+}
+
+/** Defaults of the optional "explain" config object. */
+export const EXPLAIN_DEFAULTS = Object.freeze({ enabled: true, maxElements: 2000, timeoutMs: 5000 });
+
+/**
+ * Validates the optional "explain" setting: whether to record a computed-style sidecar
+ * (<name>.styles.json) next to every screenshot, for at most how many elements, and
+ * how long collecting one may take. `true` / `false` are shorthand for the defaults /
+ * { enabled: false }. Turning collection off is a privacy choice, so a key that looks
+ * like a misspelt "enabled" (enable, disabled, Enabled, enabeld...) is an error, and so
+ * is any unknown key when "enabled" itself is not given. Other unknown keys are ignored
+ * with a warning (a newer config still works with an older visual-ci).
+ *
+ * @param {unknown} value
+ * @returns {{ enabled: boolean, maxElements: number, timeoutMs: number }}
+ */
+export function validateExplain(value) {
+  if (value === undefined || value === true) return { ...EXPLAIN_DEFAULTS };
+  if (value === false) return { ...EXPLAIN_DEFAULTS, enabled: false };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Invalid configuration: "explain" must be true, false or an object, e.g. { "enabled": true, "maxElements": 2000 }.');
+  }
+  const known = Object.keys(EXPLAIN_DEFAULTS).join(', ');
+  for (const key of Object.keys(value)) {
+    if (Object.hasOwn(EXPLAIN_DEFAULTS, key)) continue;
+    if (looksLikeEnabled(key)) {
+      throw new Error(`Invalid configuration: unknown key "explain.${key}": did you mean "enabled"?`);
+    }
+    if (value.enabled === undefined) {
+      throw new Error(`Invalid configuration: unknown key "explain.${key}" (known: ${known}). ` +
+        'Set "explain.enabled" (true or false) explicitly to have other unknown keys ignored.');
+    }
+    console.warn(`[WARN] Configuration: unknown key "explain.${key}" is ignored (known: ${known}).`);
+  }
+  const explain = { ...EXPLAIN_DEFAULTS };
+  if (value.enabled !== undefined) {
+    if (typeof value.enabled !== 'boolean') {
+      throw new Error(`Invalid configuration: "explain.enabled" must be true or false. Received: ${JSON.stringify(value.enabled)}`);
+    }
+    explain.enabled = value.enabled;
+  }
+  const integer = (key, min, max) => {
+    if (value[key] === undefined) return;
+    if (!Number.isSafeInteger(value[key]) || value[key] < min || value[key] > max) {
+      throw new Error(`Invalid configuration: "explain.${key}" must be an integer from ${min} to ${max}. Received: ${JSON.stringify(value[key])}`);
+    }
+    explain[key] = value[key];
+  };
+  integer('maxElements', 1, STYLES_LIMITS.maxElements);
+  integer('timeoutMs', 100, 60000);
+  return explain;
 }
 
 /**
