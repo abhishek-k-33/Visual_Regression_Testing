@@ -69,21 +69,20 @@ describe('explain config', () => {
   const base = { baseUrl: 'http://127.0.0.1:1', routes: ['/'], viewports: [{ name: 'd', width: 10, height: 10 }] };
 
   it('defaults to enabled with 2000 elements', () => {
-    expect(validateConfig(base).explain).toEqual({ enabled: true, maxElements: 2000 });
-    expect(EXPLAIN_DEFAULTS).toEqual({ enabled: true, maxElements: 2000 });
+    expect(validateConfig(base).explain).toEqual({ enabled: true, maxElements: 2000, timeoutMs: 5000 });
+    expect(EXPLAIN_DEFAULTS).toEqual({ enabled: true, maxElements: 2000, timeoutMs: 5000 });
   });
 
   it('accepts enabled: false and a custom maxElements', () => {
-    expect(validateConfig({ ...base, explain: { enabled: false } }).explain).toEqual({ enabled: false, maxElements: 2000 });
-    expect(validateExplain({ maxElements: 50 })).toEqual({ enabled: true, maxElements: 50 });
+    expect(validateConfig({ ...base, explain: { enabled: false } }).explain).toEqual({ enabled: false, maxElements: 2000, timeoutMs: 5000 });
+    expect(validateExplain({ maxElements: 50 })).toEqual({ enabled: true, maxElements: 50, timeoutMs: 5000 });
     expect(validateExplain({ maxElements: STYLES_LIMITS.maxElements }).maxElements).toBe(10000);
   });
 
   it.each([
-    [null, 'must be an object'],
-    [[], 'must be an object'],
-    [true, 'must be an object'],
-    [{ enable: false }, 'unknown key "explain.enable"'],
+    [null, 'must be true, false or an object'],
+    [[], 'must be true, false or an object'],
+    ['yes', 'must be true, false or an object'],
     [{ enabled: 'no' }, '"explain.enabled" must be true or false'],
     [{ maxElements: 0 }, 'from 1 to 10000'],
     [{ maxElements: 10001 }, 'from 1 to 10000'],
@@ -260,7 +259,7 @@ describe('sidecar files', () => {
 
     it('returns a valid sidecar', () => {
       fs.writeFileSync(file(), serializeStyles(sampleDoc()));
-      expect(readStylesSidecar(file())).toEqual({ available: true, styles: sampleDoc() });
+      expect(readStylesSidecar(file())).toEqual({ available: true, styles: sampleDoc(), text: serializeStyles(sampleDoc()) });
       expect(readStylesSidecar(file(), { pngSha256: sha('PNG') }).available).toBe(true);
     });
 

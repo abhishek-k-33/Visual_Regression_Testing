@@ -18,9 +18,7 @@ export const STYLE_PROPERTIES = Object.freeze([
   'opacity',
   'visibility',
   'transform',
-  // Box model
-  'width',
-  'height',
+  // Box model (width and height are in each element's box)
   'margin-top',
   'margin-right',
   'margin-bottom',

@@ -143,25 +143,27 @@ export function validateConfig(config) {// when we use the export function that 
 }
 
 /** Defaults of the optional "explain" config object. */
-export const EXPLAIN_DEFAULTS = Object.freeze({ enabled: true, maxElements: 2000 });
+export const EXPLAIN_DEFAULTS = Object.freeze({ enabled: true, maxElements: 2000, timeoutMs: 5000 });
 
 /**
- * Validates the optional "explain" object: whether to record a computed-style sidecar
- * (<name>.styles.json) next to every screenshot, and for at most how many elements.
- * Unknown keys are refused, so a typo (e.g. "enable": false) can't silently keep
- * collection on.
+ * Validates the optional "explain" setting: whether to record a computed-style sidecar
+ * (<name>.styles.json) next to every screenshot, for at most how many elements, and
+ * how long collecting one may take. `true` / `false` are shorthand for the defaults /
+ * { enabled: false }. Unknown keys are ignored with a warning (a newer config still
+ * works with an older visual-ci).
  *
  * @param {unknown} value
- * @returns {{ enabled: boolean, maxElements: number }}
+ * @returns {{ enabled: boolean, maxElements: number, timeoutMs: number }}
  */
 export function validateExplain(value) {
-  if (value === undefined) return { ...EXPLAIN_DEFAULTS };
+  if (value === undefined || value === true) return { ...EXPLAIN_DEFAULTS };
+  if (value === false) return { ...EXPLAIN_DEFAULTS, enabled: false };
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('Invalid configuration: "explain" must be an object, e.g. { "enabled": true, "maxElements": 2000 }.');
+    throw new Error('Invalid configuration: "explain" must be true, false or an object, e.g. { "enabled": true, "maxElements": 2000 }.');
   }
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(EXPLAIN_DEFAULTS, key)) {
-      throw new Error(`Invalid configuration: unknown key "explain.${key}" (allowed: ${Object.keys(EXPLAIN_DEFAULTS).join(', ')}).`);
+      console.warn(`[WARN] Configuration: unknown key "explain.${key}" is ignored (known: ${Object.keys(EXPLAIN_DEFAULTS).join(', ')}).`);
     }
   }
   const explain = { ...EXPLAIN_DEFAULTS };
@@ -171,13 +173,15 @@ export function validateExplain(value) {
     }
     explain.enabled = value.enabled;
   }
-  if (value.maxElements !== undefined) {
-    const max = STYLES_LIMITS.maxElements;
-    if (!Number.isSafeInteger(value.maxElements) || value.maxElements < 1 || value.maxElements > max) {
-      throw new Error(`Invalid configuration: "explain.maxElements" must be an integer from 1 to ${max}. Received: ${JSON.stringify(value.maxElements)}`);
+  const integer = (key, min, max) => {
+    if (value[key] === undefined) return;
+    if (!Number.isSafeInteger(value[key]) || value[key] < min || value[key] > max) {
+      throw new Error(`Invalid configuration: "explain.${key}" must be an integer from ${min} to ${max}. Received: ${JSON.stringify(value[key])}`);
     }
-    explain.maxElements = value.maxElements;
-  }
+    explain[key] = value[key];
+  };
+  integer('maxElements', 1, STYLES_LIMITS.maxElements);
+  integer('timeoutMs', 100, 60000);
   return explain;
 }
 

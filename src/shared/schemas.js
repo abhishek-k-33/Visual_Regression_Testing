@@ -20,6 +20,7 @@ export const STYLES_VERSION = 1;
 export const STYLES_LIMITS = Object.freeze({
   maxBytes: 1024 * 1024, // what the collector writes at most
   maxReadBytes: 2 * 1024 * 1024, // what a reader is willing to parse
+  maxCollectedBytes: 8 * 1024 * 1024, // what capture accepts from the page before fitting it to maxBytes
   maxElements: 10000, // hard cap; explain.maxElements may not exceed it
   maxStyles: 10000,
   maxProps: 64,

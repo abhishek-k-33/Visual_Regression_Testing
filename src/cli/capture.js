@@ -10,7 +10,7 @@ import { snapshotFiles } from './naming.js';
 import { EXPLAIN_DEFAULTS } from './config.js';
 import { STYLE_PROPERTIES } from './styles/properties.js';
 import { collectStyles } from './styles/collect.js';
-import { buildStylesDocument, fitStylesToLimit, writeStylesFile } from './styles/sidecar.js';
+import { buildStylesDocument, fitStylesToLimit, writeStylesFile, fitsFileName, removeIfExists } from './styles/sidecar.js';
 import { STYLES_LIMITS, validateStyles } from '../shared/schemas.js';
 import { CliError } from './errors.js';
 import { redactUrl, redactUrlsInText } from './display.js';
@@ -135,9 +135,15 @@ async function assertValidMaskSelectors(page, maskSelectors = []) {
  *
  * @returns {Promise<object|null>}
  */
-async function collectStylesSafely(page, maskSelectors, maxElements, label) {
+async function collectStylesSafely(page, maskSelectors, explain, label) {
   try {
-    return await collectStyles(page, { props: STYLE_PROPERTIES, maskSelectors, maxElements, limits: STYLES_LIMITS });
+    return await collectStyles(page, {
+      props: STYLE_PROPERTIES,
+      maskSelectors,
+      maxElements: explain.maxElements,
+      timeoutMs: explain.timeoutMs ?? EXPLAIN_DEFAULTS.timeoutMs,
+      limits: STYLES_LIMITS
+    });
   } catch (err) {
     console.warn(`  [WARN] No styles sidecar for ${label}: could not read the page's styles (${sanitizeMessage(firstLine(err))})`);
     return null;
@@ -250,12 +256,13 @@ export async function captureScreenshots(config, options = {}) {
           const files = snapshotFiles(route, viewport.name);
           const filename = files.png;
           const filepath = path.join(targetDir, filename);
-          const stylesPath = path.join(targetDir, files.styles);
+          // A screenshot name close to 255 bytes leaves no room for ".styles.json": no sidecar.
+          const stylesPath = fitsFileName(files.styles) ? path.join(targetDir, files.styles) : null;
 
           // Computed styles for "what changed", read BEFORE the screenshot: page.screenshot
           // adds its own overlay elements to paint the masks, which must not be recorded.
-          const collected = explain.enabled
-            ? await collectStylesSafely(page, config.maskSelectors, explain.maxElements, `${route} @ ${viewport.name}`)
+          const collected = explain.enabled && stylesPath
+            ? await collectStylesSafely(page, config.maskSelectors, explain, `${route} @ ${viewport.name}`)
             : null;
 
           if (typeof options.onPage === 'function') {
@@ -279,7 +286,7 @@ export async function captureScreenshots(config, options = {}) {
             ? writeStylesSidecar(stylesPath, collected, { png, viewport }, `${route} @ ${viewport.name}`)
             : null;
           // A reused run id must not leave an older run's sidecar next to this screenshot.
-          if (!writtenStyles) fs.rmSync(stylesPath, { force: true });
+          if (!writtenStyles && stylesPath) removeIfExists(stylesPath);
 
           const snapshotResult = {
             runId,

@@ -31,12 +31,39 @@ export function stylesPathFor(pngPath) {
   return pngPath.replace(/\.png$/i, '.styles.json');
 }
 
+/** Most file systems allow 255 bytes per name. */
+const MAX_NAME_BYTES = 255;
+
+/**
+ * Whether a file name is short enough to exist. A screenshot name of up to 255 bytes is
+ * valid, but its sidecar name is 8 bytes longer: such a screenshot simply has no sidecar.
+ */
+export function fitsFileName(name) {
+  return Buffer.byteLength(path.basename(name)) <= MAX_NAME_BYTES;
+}
+
+/** A hidden name for a temp file or backup in `dir`, short enough for any target name. */
+export function hiddenSiblingName(dir, kind) {
+  return path.join(dir, `.vrt-${crypto.randomBytes(6).toString('hex')}.${kind}`);
+}
+
+/** rm -f that also accepts a name too long to exist. */
+export function removeIfExists(file) {
+  try {
+    fs.rmSync(file, { force: true });
+  } catch (err) {
+    if (err.code !== 'ENAMETOOLONG') throw err;
+  }
+}
+
 /**
  * The sidecar document for a collected page.
  *
  * @param {ReturnType<import('./collect.js').collectStylesInPage>} collected
  * @param {{ pngSha256: string, viewport: { width: number, height: number } }} options
  */
+const clampSize = (v) => Math.min(STYLES_LIMITS.maxDocumentSize, Math.max(0, Math.round(Number(v) || 0)));
+
 export function buildStylesDocument(collected, { pngSha256, viewport }) {
   return {
     schema: STYLES_SCHEMA,
@@ -44,7 +71,7 @@ export function buildStylesDocument(collected, { pngSha256, viewport }) {
     png_sha256: pngSha256,
     page: {
       viewport: { width: viewport.width, height: viewport.height },
-      document: { width: Math.round(collected.document.width), height: Math.round(collected.document.height) }
+      document: { width: clampSize(collected.document.width), height: clampSize(collected.document.height) }
     },
     props: collected.props,
     styles: collected.styles,
@@ -83,10 +110,13 @@ function keepElements(doc, count) {
   return { ...doc, styles, elements: kept };
 }
 
+const lineBytes = (item) => Buffer.byteLength(JSON.stringify(item)) + 2; // + ",\n"
+
 /**
- * Makes the serialised sidecar fit in maxBytes: first drops every element's text
- * (t), then elements from the end (document order, so parent indexes stay valid),
- * setting truncated whenever anything was dropped.
+ * Makes the serialised sidecar fit in maxBytes, losing as little as possible: first the
+ * texts (t) of elements from the end of the document, one by one, as many as needed;
+ * then elements from the end (document order, so parent indexes stay valid) with the
+ * styles rows only they used. truncated is set whenever anything was dropped.
  *
  * @param {object} doc
  * @param {number} [maxBytes=STYLES_LIMITS.maxBytes]
@@ -94,30 +124,44 @@ function keepElements(doc, count) {
  */
 export function fitStylesToLimit(doc, maxBytes = STYLES_LIMITS.maxBytes) {
   let text = serializeStyles(doc);
-  if (Buffer.byteLength(text) <= maxBytes) return { doc, text };
+  let size = Buffer.byteLength(text);
+  if (size <= maxBytes) return { doc, text };
 
-  const withoutText = doc.elements.map((el) => {
-    const copy = { ...el };
-    delete copy.t;
-    return copy;
-  });
-  let fitted = { ...doc, truncated: true, elements: withoutText };
-  text = serializeStyles(fitted);
-  let count = fitted.elements.length;
-  while (Buffer.byteLength(text) > maxBytes && count > 0) {
-    const size = Buffer.byteLength(text);
-    count = Math.min(count - 1, Math.floor(count * (maxBytes / size) * 0.98));
-    const candidate = keepElements(fitted, Math.max(0, count));
-    text = serializeStyles(candidate);
-    if (Buffer.byteLength(text) <= maxBytes || count <= 0) fitted = candidate;
+  const elements = doc.elements.map((el) => ({ ...el }));
+  for (let i = elements.length - 1; i >= 0 && size > maxBytes; i--) {
+    if (elements[i].t === undefined) continue;
+    const before = lineBytes(elements[i]);
+    delete elements[i].t;
+    size -= before - lineBytes(elements[i]);
   }
-  if (Buffer.byteLength(text) > maxBytes) throw new Error('The styles sidecar cannot be made small enough.');
+  let fitted = { ...doc, truncated: true, elements };
+  text = serializeStyles(fitted);
+  size = Buffer.byteLength(text);
+
+  // Elements from the end; a styles row goes too once no kept element uses it.
+  const uses = new Map();
+  for (const el of elements) uses.set(el.s, (uses.get(el.s) || 0) + 1);
+  let count = elements.length;
+  while (size > maxBytes && count > 0) {
+    let estimate = size;
+    while (estimate > maxBytes && count > 0) {
+      const el = elements[--count];
+      estimate -= lineBytes(el);
+      const left = uses.get(el.s) - 1;
+      uses.set(el.s, left);
+      if (left === 0) estimate -= lineBytes(doc.styles[el.s]);
+    }
+    fitted = keepElements({ ...doc, truncated: true, elements }, count);
+    text = serializeStyles(fitted);
+    size = Buffer.byteLength(text);
+  }
+  if (size > maxBytes) throw new Error('The styles sidecar cannot be made small enough.');
   return { doc: fitted, text };
 }
 
 /** Writes via a temp file + rename, so a reader never sees half a sidecar. */
 export function writeStylesFile(file, text) {
-  const temp = path.join(path.dirname(file), `.${path.basename(file)}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  const temp = hiddenSiblingName(path.dirname(file), 'tmp');
   try {
     fs.writeFileSync(temp, text, { encoding: 'utf8', flag: 'wx' });
     fs.renameSync(temp, file);
@@ -134,21 +178,24 @@ export function writeStylesFile(file, text) {
  *
  * @param {string} file
  * @param {{ pngSha256?: string }} [options]
- * @returns {{ available: true, styles: object } | { available: false, reason: string }}
+ * @returns {{ available: true, styles: object, text: string } | { available: false, reason: string }}
+ *   text: the exact bytes that were validated, for copying them on
  */
 export function readStylesSidecar(file, { pngSha256 } = {}) {
   let st;
   try {
     st = fs.lstatSync(file);
   } catch (err) {
-    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return { available: false, reason: 'missing' };
+    if (['ENOENT', 'ENOTDIR', 'ENAMETOOLONG'].includes(err.code)) return { available: false, reason: 'missing' };
     return { available: false, reason: `unreadable (${err.code || err.message})` };
   }
   if (!st.isFile()) return { available: false, reason: st.isSymbolicLink() ? 'is a symlink' : 'not a regular file' };
   if (st.size > STYLES_LIMITS.maxReadBytes) return { available: false, reason: 'too large' };
   let doc;
+  let text;
   try {
-    doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+    text = fs.readFileSync(file, 'utf8');
+    doc = JSON.parse(text);
   } catch (err) {
     return { available: false, reason: err instanceof SyntaxError ? 'not valid JSON' : `unreadable (${err.code || err.message})` };
   }
@@ -158,7 +205,7 @@ export function readStylesSidecar(file, { pngSha256 } = {}) {
     return { available: false, reason: `invalid: ${err.message}` };
   }
   if (pngSha256 && doc.png_sha256 !== pngSha256) return { available: false, reason: 'stale: it describes a different screenshot' };
-  return { available: true, styles: doc };
+  return { available: true, styles: doc, text };
 }
 
 /**
@@ -176,13 +223,13 @@ export function readStylesSidecar(file, { pngSha256 } = {}) {
 export function promoteStylesSidecar(fromPng, toPng, { pngSha256 } = {}) {
   const source = stylesPathFor(fromPng);
   const target = stylesPathFor(toPng);
-  if (path.resolve(source) === path.resolve(target)) return fs.existsSync(target) ? target : null;
+  if (!fitsFileName(target)) return null; // can't exist: nothing to copy or remove
   const expected = pngSha256 || sha256(fs.readFileSync(toPng));
   const read = readStylesSidecar(source, { pngSha256: expected });
   if (!read.available) {
-    fs.rmSync(target, { force: true });
+    removeIfExists(target);
     return null;
   }
-  writeStylesFile(target, fs.readFileSync(source, 'utf8'));
+  writeStylesFile(target, read.text); // the bytes that were validated, not a second read
   return target;
 }

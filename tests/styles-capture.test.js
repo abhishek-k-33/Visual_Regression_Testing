@@ -220,16 +220,10 @@ describe('styles sidecar capture (real Chromium)', { timeout: 60000 }, () => {
     })]);
   });
 
-  it('a collection failure is a warning: the screenshot is still taken, without a sidecar', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const [snap] = await capture('/hostile', 'hostile');
-      expect(snap.stylesPath).toBeNull();
-      expect(fs.readdirSync(path.join(out, 'hostile'))).toEqual(['hostile-desktop.png']);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("No styles sidecar for /hostile @ desktop: could not read the page's styles"));
-    } finally {
-      warn.mockRestore();
-    }
+  it('a page that replaces getComputedStyle cannot break collection (it runs in its own world)', async () => {
+    const [snap] = await capture('/hostile', 'hostile');
+    expect(snap.stylesPath).not.toBeNull();
+    expect(readSidecar(snap.stylesPath).elements.some((e) => e.t === 'hi')).toBe(true);
   });
 
   it('honours mask selectors only Playwright understands (xpath=)', async () => {
