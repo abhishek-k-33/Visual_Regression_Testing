@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { snapshotFiles, getSnapshotFilename, assertUniqueSnapshotFiles } from '../src/cli/naming.js';
 import { validateConfig, validateExplain, EXPLAIN_DEFAULTS } from '../src/cli/config.js';
 import { STYLE_PROPERTIES } from '../src/cli/styles/properties.js';
@@ -317,5 +318,29 @@ describe('sidecar files', () => {
       expect(promoteStylesSidecar(from(), to())).toBeNull();
       expect(fs.readdirSync(path.dirname(to()))).toEqual(['index-d.png']);
     });
+  });
+});
+
+describe('git settings for sidecars', () => {
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
+
+  it('marks *.styles.json as generated and not text-diffed', () => {
+    const out = git('check-attr', 'diff', 'linguist-generated', '--', 'storage/baselines/index-desktop.styles.json');
+    expect(out).toContain('diff: unset');
+    expect(out).toContain('linguist-generated: set');
+  });
+
+  it('ignores the demo\'s sidecars and approval temp files in storage/baselines, like their PNGs', () => {
+    const ignored = (file) => {
+      try {
+        git('check-ignore', '-q', file);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(ignored('storage/baselines/__vrt_demo-desktop.styles.json')).toBe(true);
+    expect(ignored('storage/baselines/.index-desktop.styles.json.0123abcd.tmp')).toBe(true);
+    expect(ignored('storage/baselines/index-desktop.styles.json')).toBe(false); // committed with its baseline
   });
 });
