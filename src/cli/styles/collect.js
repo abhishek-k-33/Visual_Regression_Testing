@@ -19,19 +19,24 @@
  * - head, script, style, template and noscript, and display:none or opacity:0 elements,
  *   with everything inside them;
  * - masked elements with everything inside them (their content never reaches the
- *   sidecar): CSS and XPath masks are resolved exactly to elements (in the isolated
- *   world, where querySelectorAll and evaluate are the browser's own); masks written in
- *   Playwright-only syntax (text=, >>, :has-text()...) by the boxes the screenshot
- *   paints over, leaving out every element that lies entirely inside one;
+ *   sidecar): CSS masks are matched in the document and in every open shadow root (as
+ *   Playwright's CSS engine does), XPath masks in the document, both in the isolated
+ *   world where querySelectorAll and evaluate are the browser's own;
+ * - on top of that, the boxes of every mask (the areas the screenshot paints over):
+ *   an element entirely inside one is left out with its content, and an element whose
+ *   own text is even partly inside one keeps no text. Masks in Playwright-only syntax
+ *   (text=, >>, :has-text()...), and CSS masks Playwright matches more often than the
+ *   browser does (across shadow boundaries), use Playwright's own boxes;
  * - visibility:hidden/collapse, zero-size elements and anything entirely outside the
  *   document (their children are still visited: they can be visible on their own).
  * The text of form controls (textarea, select, option) is never recorded, and URLs
  * in computed values (background-image) are reduced to their file name.
  *
  * The page is never scrolled (a scroll can run page code and change the screenshot):
- * boxes are the viewport rectangle plus the current scroll offset, except for
- * position:fixed elements and their content, which a full-page screenshot draws at
- * their viewport position. position:sticky elements are measured where they are now.
+ * every box is the viewport rectangle plus the current scroll offset. That is also
+ * where a full-page screenshot draws position:fixed elements of a scrolled page (their
+ * viewport position plus the scroll offset, checked against the PNG's pixels in the
+ * tests); position:sticky elements are likewise measured where they are now.
  *
  * Known limitations: shadow DOM and iframe contents are not visited (only the host /
  * <iframe> element itself is recorded), and pseudo-elements (::before/::after) are not
@@ -43,7 +48,7 @@ import { STYLES_LIMITS } from '../../shared/schemas.js';
 /**
  * @param {object} args
  * @param {string[]} args.props - Computed properties to record (STYLE_PROPERTIES)
- * @param {string[]} [args.maskCss] - CSS masks, resolved here (valid CSS only)
+ * @param {string[]} [args.maskCss] - CSS masks, resolved here with `queryAll` (valid CSS only)
  * @param {string[]} [args.maskXPaths] - XPath masks, resolved here
  * @param {number[][]} [args.maskRects] - [x, y, width, height] viewport boxes: elements
  *   entirely inside one are left out, with their content
@@ -55,11 +60,14 @@ import { STYLES_LIMITS } from '../../shared/schemas.js';
  * @param {number} args.maxSrc - Max code points of a file name
  * @param {number} args.maxCoordinate - Boxes are clamped to +-this
  * @param {number} args.maxDocumentSize - The document size is clamped to this
+ * @param {number} [args.maxChars] - Stop (truncated: true) before the JSON result would
+ *   exceed this many characters (UTF-16 code units)
  * @param {boolean} [args.json] - Return the result as a JSON string (cheap to transfer)
+ * @param {(selector: string) => Element[]} [queryAll] - CSS matching (piercedQueryAll)
  * @returns {{ document: { width: number, height: number }, props: string[],
  *   styles: string[][], elements: object[], truncated: boolean } | string}
  */
-export function collectStylesInPage(args) {
+export function collectStylesInPage(args, queryAll = (selector) => Array.from(document.querySelectorAll(selector))) {
   const props = args.props;
   const maxElements = args.maxElements;
   const maxValue = args.maxValue;
@@ -80,42 +88,68 @@ export function collectStylesInPage(args) {
 
   // A URL reduced to its file name: no scheme, host, path, query or fragment (they can
   // carry tokens); data: URLs to their media type.
+  // Other schemes (javascript:, mailto:, blob:, about:...) keep only the scheme.
   const fileName = (raw) => {
-    if (/^data:/i.test(raw)) {
-      const type = /^data:([^;,]*)/i.exec(raw);
+    const text = raw.trim();
+    if (/^data:/i.test(text)) {
+      const type = /^data:([^;,]*)/i.exec(text);
       return `data:${type ? type[1] : ''}`;
     }
-    let name;
+    let url = null;
     try {
-      name = new URL(raw, document.baseURI).pathname.split('/').pop() || '';
+      url = new URL(text, document.baseURI);
     } catch {
-      name = raw.split(/[?#]/)[0].split('/').pop() || '';
+      // not a URL: treat it as a path
     }
+    if (url && url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'file:') return url.protocol;
+    let name = (url ? url.pathname : text.split(/[?#]/)[0]).split('/').pop() || '';
+    name = name.split(';')[0]; // path parameters such as ;jsessionid=...
     try {
       name = decodeURIComponent(name);
     } catch {
       // keep it encoded
     }
-    return name;
+    return name.split(/[/\\]/).pop(); // a decoded %2F must not bring a path back
   };
-  // Every url("...") in a computed value (Chromium always serialises them quoted).
-  const urlsToFileNames = (value) => value.replace(/url\("((?:[^"\\]|\\.)*)"\)/g, (_, quoted) => {
+  // Every quoted string of a URL-valued property (url("..."), image-set("...")):
+  // Chromium serialises them double-quoted, with " and \ escaped.
+  const stringsToFileNames = (value) => value.replace(/"((?:[^"\\]|\\.)*)"/g, (_, quoted) => {
     const name = fileName(quoted.replace(/\\(.)/g, '$1'));
-    return `url("${name.replace(/["\\]/g, '\\$&')}")`;
+    return `"${name.replace(/["\\]/g, '\\$&')}"`;
   });
-  const fixValue = (value) => cut(value.includes('url(') ? urlsToFileNames(value) : value, maxValue, false);
+  const urlProps = new Set(['background-image', 'border-image-source', 'list-style-image', 'mask-image', 'cursor', 'content']);
+  const urlColumns = new Set(props.map((prop, i) => (urlProps.has(prop) ? i : -1)).filter((i) => i >= 0));
+  const fixValue = (value, i) => cut(urlColumns.has(i) || value.includes('url(') ? stringsToFileNames(value) : value, maxValue, false);
 
   const skipTags = new Set(['head', 'script', 'style', 'template', 'noscript']);
   const noTextTags = new Set(['textarea', 'select', 'option', 'optgroup', 'input', 'datalist']);
   const masked = new Set();
-  for (const selector of args.maskCss || []) for (const el of document.querySelectorAll(selector)) masked.add(el);
+  const maskRects = (args.maskRects || []).slice();
+  const addMask = (el) => {
+    if (el.getRootNode() === document) masked.add(el); // shadow DOM is never walked: only its box matters
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) maskRects.push([r.left, r.top, r.width, r.height]);
+  };
+  for (const selector of args.maskCss || []) for (const el of queryAll(selector)) addMask(el);
   for (const xpath of args.maskXPaths || []) {
     const found = document.evaluate(xpath, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
-    for (let i = 0; i < found.snapshotLength; i++) masked.add(found.snapshotItem(i));
+    for (let i = 0; i < found.snapshotLength; i++) if (found.snapshotItem(i).nodeType === 1) addMask(found.snapshotItem(i));
   }
-  const maskRects = args.maskRects || [];
   const insideMaskRect = (r) => maskRects.some(([x, y, w, h]) =>
     r.left >= x - 0.5 && r.top >= y - 0.5 && r.right <= x + w + 0.5 && r.bottom <= y + h + 0.5);
+  const overlapsMaskRect = (r) => maskRects.some(([x, y, w, h]) =>
+    r.width > 0 && r.height > 0 && r.left < x + w && r.right > x && r.top < y + h && r.bottom > y);
+  const range = document.createRange();
+  // Whether any of the element's own text is drawn (even partly) where a mask paints.
+  const textUnderMask = (el) => {
+    if (maskRects.length === 0) return false;
+    for (const node of el.childNodes) {
+      if (node.nodeType !== 3 || !node.nodeValue.trim()) continue;
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) if (overlapsMaskRect(rect)) return true;
+    }
+    return false;
+  };
 
   // ── Selectors ──────────────────────────────────────────────────────────────
   const idCount = new Map();
@@ -191,7 +225,9 @@ export function collectStylesInPage(args) {
     if (noTextTags.has(el.localName)) return ''; // form values and choices are not page text
     let text = '';
     for (const node of el.childNodes) if (node.nodeType === 3) text += node.nodeValue;
-    return cut(text.replace(/\s+/g, ' ').trim(), args.maxText, true);
+    text = text.replace(/\s+/g, ' ').trim();
+    if (!text || textUnderMask(el)) return '';
+    return cut(text, args.maxText, true);
   };
 
   // ── Walk ───────────────────────────────────────────────────────────────────
@@ -207,23 +243,25 @@ export function collectStylesInPage(args) {
   const elements = [];
   let truncated = false;
   let visited = 0;
-  const stack = [[root, -1, false]]; // element, index of the nearest recorded ancestor, inside position:fixed
+  // Running size of the JSON result, so a huge page stops in time (and stays cheap to
+  // transfer); the Node side refuses anything longer than maxChars anyway.
+  const maxChars = args.maxChars || Infinity;
+  let chars = 200 + JSON.stringify(props).length;
+  const stack = [[root, -1]]; // element, index of the nearest recorded ancestor
   while (stack.length > 0) {
     if (++visited > args.maxVisited) {
       truncated = true;
       break;
     }
-    const [el, parent, parentFixed] = stack.pop();
+    const [el, parent] = stack.pop();
     if (skipTags.has(el.localName) || masked.has(el)) continue;
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || Number.parseFloat(cs.opacity) === 0) continue;
     const r = el.getBoundingClientRect();
     if (maskRects.length > 0 && r.width > 0 && r.height > 0 && insideMaskRect(r)) continue;
 
-    // A full-page screenshot draws fixed elements at their viewport position.
-    const fixed = parentFixed || cs.position === 'fixed';
-    const x = r.left + (fixed ? 0 : scrollX);
-    const y = r.top + (fixed ? 0 : scrollY);
+    const x = r.left + scrollX;
+    const y = r.top + scrollY;
     let index = parent;
     const visible = cs.visibility !== 'hidden' && cs.visibility !== 'collapse' &&
       r.width > 0 && r.height > 0 &&
@@ -236,14 +274,13 @@ export function collectStylesInPage(args) {
       let values = props.map((prop) => cs.getPropertyValue(prop));
       // One check per row; values that are long, unsafe or hold a URL are fixed one by one.
       const joined = values.join('');
-      if (hasUnsafe.test(joined) || joined.includes('url(') || values.some((v) => v.length > maxValue)) values = values.map(fixValue);
+      if (hasUnsafe.test(joined) || joined.includes('"') || joined.includes('url(') || values.some((v) => v.length > maxValue)) {
+        values = values.map(fixValue);
+      }
       const key = values.join('\u0001'); // never inside a value: fixValue() removes controls
       let s = styleIndex.get(key);
-      if (s === undefined) {
-        s = styles.length;
-        styles.push(values);
-        styleIndex.set(key, s);
-      }
+      const newRow = s === undefined;
+      if (newRow) s = styles.length;
       const entry = { p: parent, tag: tagOf(el), sel: selectorOf(el), box: [clampPos(x), clampPos(y), clampSize(r.width), clampSize(r.height)], s };
       const text = ownText(el);
       if (text) entry.t = text;
@@ -251,14 +288,43 @@ export function collectStylesInPage(args) {
         const src = cut(fileName(el.getAttribute('src') || ''), args.maxSrc, true);
         if (src) entry.src = src;
       }
+      const cost = JSON.stringify(entry).length + 1 + (newRow ? JSON.stringify(values).length + 1 : 0);
+      if (chars + cost > maxChars) {
+        truncated = true;
+        break;
+      }
+      chars += cost;
+      if (newRow) {
+        styles.push(values);
+        styleIndex.set(key, s);
+      }
       elements.push(entry);
       index = elements.length - 1;
     }
     const children = el.children;
-    for (let i = children.length - 1; i >= 0; i--) stack.push([children[i], index, fixed]);
+    for (let i = children.length - 1; i >= 0; i--) stack.push([children[i], index]);
   }
   const result = { document: { width: docWidth, height: docHeight }, props, styles, elements, truncated };
   return args.json ? JSON.stringify(result) : result;
+}
+
+/**
+ * querySelectorAll in the document and in every open shadow root inside it (nested
+ * ones too): the shadow-piercing matching of Playwright's CSS engine, for one
+ * compound selector at a time. Self-contained, like collectStylesInPage.
+ *
+ * @param {string} selector
+ * @returns {Element[]}
+ */
+export function piercedQueryAll(selector) {
+  const found = [];
+  const roots = [document];
+  while (roots.length > 0) {
+    const root = roots.pop();
+    for (const el of root.querySelectorAll(selector)) found.push(el);
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+  }
+  return found;
 }
 
 /**
@@ -279,16 +345,16 @@ export function maskQuery(selector) {
 }
 
 /**
- * Parses what the page returned, without trusting it: refuses more than
- * STYLES_LIMITS.maxCollectedBytes before parsing, anything not shaped like a
- * collection, and more elements than were asked for.
+ * Parses what the page returned, without trusting it: refuses a string longer than
+ * STYLES_LIMITS.maxCollectedChars (UTF-16 code units, as String#length counts) before
+ * parsing, anything not shaped like a collection, and more elements than asked for.
  *
  * @param {unknown} json
- * @param {{ maxElements: number, maxBytes?: number }} options
+ * @param {{ maxElements: number, maxChars?: number }} options
  */
-export function parseCollected(json, { maxElements, maxBytes = STYLES_LIMITS.maxCollectedBytes }) {
+export function parseCollected(json, { maxElements, maxChars = STYLES_LIMITS.maxCollectedChars }) {
   if (typeof json !== 'string') throw new Error('the page returned something that is not a JSON string');
-  if (json.length > maxBytes) throw new Error(`the page's styles are larger than ${Math.round(maxBytes / (1024 * 1024))} MB`);
+  if (json.length > maxChars) throw new Error(`the page's styles are longer than ${maxChars} characters`);
   const value = JSON.parse(json);
   const shaped = value && typeof value === 'object' && Array.isArray(value.elements) && Array.isArray(value.styles) &&
     Array.isArray(value.props) && value.document && typeof value.document === 'object';
@@ -326,33 +392,59 @@ const WORLD_NAME = 'visual-ci-styles';
  * @param {number} [options.maxVisited=50000]
  * @returns {Promise<{ document: object, props: string[], styles: string[][], elements: object[], truncated: boolean }>}
  */
-export async function collectStyles(page, { props, maskSelectors = [], maxElements, limits, timeoutMs = 5000, maxVisited = 50000 }) {
+export async function collectStyles(page, {
+  props, maskSelectors = [], maxElements, limits, timeoutMs = 5000, maxVisited = 50000,
+  maxChars = limits.maxCollectedChars - 4096
+}) {
   const started = Date.now();
-  const cdp = await page.context().newCDPSession(page);
+  // The deadline starts first: even opening the CDP session counts.
   let timer;
   const deadline = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
   });
+  let cdp = null;
 
   const collect = async () => {
+    cdp = await page.context().newCDPSession(page);
     const { frameTree } = await cdp.send('Page.getFrameTree');
     const { executionContextId } = await cdp.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: WORLD_NAME });
+    const inWorld = async (expression) => {
+      const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
+        expression,
+        contextId: executionContextId,
+        returnByValue: true,
+        timeout: Math.max(1, timeoutMs - (Date.now() - started))
+      });
+      if (exceptionDetails) {
+        const description = exceptionDetails.exception?.description || exceptionDetails.text || 'unknown error';
+        throw new Error(/terminated/i.test(description) ? `timed out after ${timeoutMs} ms` : String(description).split('\n')[0]);
+      }
+      return result.value;
+    };
 
     const queries = maskSelectors.map((selector) => ({ selector, query: maskQuery(selector) }));
     const maskXPaths = queries.filter((q) => q.query?.xpath).map((q) => q.query.xpath);
-    // One round trip: which CSS candidates the browser accepts as plain CSS.
+    // One round trip: how many elements each CSS candidate matches here, -1 if the
+    // browser does not accept it as plain CSS.
     const cssCandidates = queries.filter((q) => q.query?.css);
-    const { result: valid } = await cdp.send('Runtime.evaluate', {
-      contextId: executionContextId,
-      returnByValue: true,
-      expression: `(${JSON.stringify(cssCandidates.map((q) => q.query.css))}).map((s) => { try { document.querySelector(s); return true; } catch { return false; } })`
-    });
-    const maskCss = cssCandidates.filter((_, i) => valid.value[i] === true).map((q) => q.query.css);
-    const geometric = queries.filter((q) => !q.query?.xpath && !maskCss.includes(q.query?.css));
+    const counts = await inWorld(`(${JSON.stringify(cssCandidates.map((q) => q.query.css))}).map((s) => {
+      try { return (${piercedQueryAll.toString()})(s).length; } catch { return -1; } })`);
+    const maskCss = [];
+    const geometric = queries.filter((q) => !q.query).map((q) => q.selector);
+    for (const [i, { selector, query }] of cssCandidates.entries()) {
+      if (counts[i] < 0) {
+        geometric.push(selector);
+        continue;
+      }
+      maskCss.push(query.css);
+      // Playwright's CSS engine also matches across shadow boundaries ("host .inner"):
+      // when it finds more than the browser does, its boxes are used on top.
+      if (await page.locator(selector).count() > counts[i]) geometric.push(selector);
+    }
 
-    // Playwright-only syntax (text=, >>, :has-text()...): the boxes the screenshot paints over.
+    // The boxes Playwright's own locators find (the areas the screenshot paints over).
     const maskRects = [];
-    for (const { selector } of geometric) {
+    for (const selector of geometric) {
       for (const handle of await page.locator(selector).elementHandles()) {
         try {
           const box = await handle.boundingBox();
@@ -371,6 +463,7 @@ export async function collectStyles(page, { props, maskSelectors = [], maxElemen
       maskRects,
       maxElements,
       maxVisited,
+      maxChars,
       maxValue: limits.maxValue,
       maxSelector: limits.maxSelector,
       maxText: limits.maxText,
@@ -378,18 +471,8 @@ export async function collectStyles(page, { props, maskSelectors = [], maxElemen
       maxCoordinate: limits.maxCoordinate,
       maxDocumentSize: limits.maxDocumentSize
     };
-    const expression = `(${collectStylesInPage.toString()})(${JSON.stringify(args)})`;
-    const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', {
-      expression,
-      contextId: executionContextId,
-      returnByValue: true,
-      timeout: Math.max(1, timeoutMs - (Date.now() - started))
-    });
-    if (exceptionDetails) {
-      const description = exceptionDetails.exception?.description || exceptionDetails.text || 'unknown error';
-      throw new Error(/terminated/i.test(description) ? `timed out after ${timeoutMs} ms` : String(description).split('\n')[0]);
-    }
-    return parseCollected(result.value, { maxElements });
+    const json = await inWorld(`(${collectStylesInPage.toString()})(${JSON.stringify(args)}, ${piercedQueryAll.toString()})`);
+    return parseCollected(json, { maxElements });
   };
 
   const work = collect();
@@ -398,6 +481,8 @@ export async function collectStyles(page, { props, maskSelectors = [], maxElemen
     return await Promise.race([work, deadline]);
   } finally {
     clearTimeout(timer);
-    await cdp.detach().catch(() => {});
+    // Detached once the session exists (also when it is opened after the deadline).
+    work.finally(() => cdp?.detach().catch(() => {})).catch(() => {});
+    await cdp?.detach().catch(() => {});
   }
 }

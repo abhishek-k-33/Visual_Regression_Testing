@@ -52,11 +52,13 @@ describe('parseCollected: the Node side never trusts the page\'s answer', () => 
     expect(parseCollected(ok(), { maxElements: 5 }).elements).toEqual([]);
   });
 
-  it('refuses more than 8 MB before parsing it', () => {
+  it('refuses more than 8M characters before parsing them', () => {
     const parse = vi.spyOn(JSON, 'parse');
     try {
-      expect(STYLES_LIMITS.maxCollectedBytes).toBe(8 * 1024 * 1024);
-      expect(() => parseCollected('x'.repeat(STYLES_LIMITS.maxCollectedBytes + 1), { maxElements: 5 })).toThrow('larger than 8 MB');
+      // A JavaScript string's length counts UTF-16 code units, so the limit does too.
+      expect(STYLES_LIMITS.maxCollectedChars).toBe(8 * 1024 * 1024);
+      expect(() => parseCollected('x'.repeat(STYLES_LIMITS.maxCollectedChars + 1), { maxElements: 5 }))
+        .toThrow('longer than 8388608 characters');
       expect(parse).not.toHaveBeenCalled();
     } finally {
       parse.mockRestore();

@@ -8,6 +8,7 @@ import { captureScreenshots } from '../src/cli/capture.js';
 import { collectStyles } from '../src/cli/styles/collect.js';
 import { STYLE_PROPERTIES } from '../src/cli/styles/properties.js';
 import { STYLES_LIMITS, validateStyles } from '../src/shared/schemas.js';
+import { rowsWithColour } from './helpers/png-rows.js';
 
 // The styles sidecar written by capture, against a real Chromium.
 
@@ -28,7 +29,7 @@ const PAGES = {
     <div style="display:none"><p>NOT_DISPLAYED</p></div>
     <div style="visibility:hidden;height:20px"><p style="visibility:visible">VISIBLE_IN_HIDDEN</p><p>HIDDEN_CHILD</p></div>
     <div style="opacity:0"><p>TRANSPARENT</p></div>
-    <div style="height:0;overflow:visible"><p>OVERFLOWS_ZERO_HEIGHT</p></div>
+    <div style="height:0;overflow:visible;margin-bottom:60px"><p>OVERFLOWS_ZERO_HEIGHT</p></div>
     <div style="position:absolute;left:-500px;top:0;width:100px;height:20px">OUTSIDE</div>
     <div class="secret">SECRET_CSS<span>SECRET_CHILD</span></div>
     <div class="note">SECRET_PLAYWRIGHT_ONLY</div>
@@ -165,7 +166,7 @@ describe('styles sidecar capture (real Chromium)', { timeout: 60000 }, () => {
     });
   });
 
-  it('measures in page coordinates at the top, and leaves the page scrolled where it was', async () => {
+  it('measures in page coordinates where the screenshot draws, and leaves the page scrolled where it was', async () => {
     let scrollAfter;
     const [snap] = await capture('/scrolled', 'scrolled', { maskSelectors: ['.masked-clock'] }, {
       onPage: async (page) => {
@@ -175,7 +176,12 @@ describe('styles sidecar capture (real Chromium)', { timeout: 60000 }, () => {
     expect(scrollAfter).toBe(700);
     const doc = readSidecar(snap.stylesPath);
     expect(doc.elements.find((e) => e.sel === '#far').box[1]).toBe(1200);
-    expect(doc.elements.find((e) => e.t === 'FIXED').box[1]).toBe(0);
+    // A full-page screenshot of a scrolled page draws a fixed header at its viewport
+    // position plus the scroll offset: the sidecar must say the same as the pixels.
+    const header = doc.elements.find((e) => e.t === 'FIXED');
+    expect(header.box[1]).toBe(700);
+    const rows = rowsWithColour(snap.filepath, 390, [0x00, 0x33, 0x66]);
+    expect(rows).toEqual({ first: header.box[1], last: header.box[1] + header.box[3] - 1, count: header.box[3] });
     expect(doc.page.document.height).toBeGreaterThanOrEqual(1500);
   });
 

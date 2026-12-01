@@ -8,6 +8,7 @@ import { captureScreenshots } from '../src/cli/capture.js';
 import { collectStyles } from '../src/cli/styles/collect.js';
 import { STYLE_PROPERTIES } from '../src/cli/styles/properties.js';
 import { STYLES_LIMITS, validateStyles } from '../src/shared/schemas.js';
+import { rowsWithColour } from './helpers/png-rows.js';
 
 // The page under test is not trusted by the styles collector: its scripts can replace
 // any built-in in the page's own JavaScript world, scroll the page, react to scrolling,
@@ -47,6 +48,23 @@ const PAGES = {
   // One element far larger than any real page.
   '/giant': page(`<div style="overflow:hidden;width:300px;height:50px"><div id="giant" style="width:200px;height:20px;background:#eee;
     transform:scale(100000);transform-origin:0 0">giant</div></div><p>after</p>`),
+  // A mask inside a shadow root hides slotted page text (Playwright's CSS pierces shadow roots).
+  '/shadow': page(`<my-card>SLOTTED_SECRET</my-card><p>ok</p><script>
+    customElements.define('my-card', class extends HTMLElement { constructor() { super();
+      this.attachShadow({ mode: 'open' }).innerHTML = '<div class="secret" style="padding:4px"><slot></slot></div>'; } });</script>`),
+  // A masked box that covers only part of a paragraph's text.
+  '/overlap': page(`<p id="para" style="margin:0;font-size:20px;width:380px">PARTIAL_SECRET then more words here</p>
+    <div class="cover" style="position:absolute;left:0;top:0;width:60px;height:30px;background:#000"></div><p>clean</p>`),
+  // URLs in every awkward shape.
+  '/urls': page(`
+    <div id="a" style="width:9px;height:9px;background-image:image-set('https://h.example/a.png?tok=IMGSET1' 1x)"></div>
+    <div id="i" style="width:9px;height:9px;background-image:url('https://h.example/SECRETPATH10/a%2F..%2Fb.png')"></div>
+    <div id="j" style="width:9px;height:9px;background-image:url('javascript:alert(SECRET11)')"></div>
+    <div id="k" style="width:9px;height:9px;background-image:url('about:blank#SECRET12'),url('mailto:x@y?SECRET13')"></div>
+    <div id="h" style="width:9px;height:9px;background-image:url('blob:https://h.example/TOKEN9-uuid')"></div>
+    <div id="s" style="width:9px;height:9px;background-image:url('https://h.example/p.png;jsessionid=SESS15')"></div>
+    <img id="m" src="https://h.example/img/p.png;jsessionid=SESS14?x=1" width=10 height=10>
+    <img id="n" src="https://h.example/img/x%2Fy.png" width=10 height=10>`),
   '/many': page(`<div id="grid" style="display:flex;flex-wrap:wrap">${Array.from({ length: 3000 }, (_, i) =>
     `<span class="cell c${i % 7}" style="width:${10 + (i % 5)}px;height:10px;color:rgb(${i % 256},0,0)">${i % 3 ? '' : `t${i}`}</span>`).join('')}</div>`)
 };
@@ -127,9 +145,13 @@ describe('styles collection against hostile pages (real Chromium)', { timeout: 6
     expect(sha(fs.readFileSync(on.filepath))).toBe(sha(fs.readFileSync(off.filepath)));
     const doc = JSON.parse(sidecarText(on));
     expect(doc.elements.some((e) => e.t === 'SCROLLED')).toBe(false);
-    // Fixed elements (and what is inside them) are where a full-page capture draws them: at the top.
-    expect(doc.elements.find((e) => e.t === 'FIXED').box[1]).toBe(0);
-    expect(doc.elements.find((e) => e.t === 'INNER').box[1]).toBe(0);
+    // Fixed elements (and what is inside them) are where the full-page screenshot draws
+    // them: their viewport position plus the scroll offset (500). The pixels agree.
+    const header = doc.elements.find((e) => e.t === 'FIXED');
+    expect(header.box[1]).toBe(500);
+    expect(doc.elements.find((e) => e.t === 'INNER').box[1]).toBe(500);
+    expect(rowsWithColour(on.filepath, 390, [0x00, 0x33, 0x66])).toEqual({ first: 500, last: 529, count: 30 });
+    expect(header.box[3]).toBe(30);
     expect(doc.elements.find((e) => e.t === 'top').box[1]).toBe(0); // in-flow: page coordinates
   });
 
@@ -148,6 +170,54 @@ describe('styles collection against hostile pages (real Chromium)', { timeout: 6
     const text = sidecarText(snap);
     for (const secret of ['DEFAULT_TEXTAREA_SECRET', 'INPUT_VAL', 'OPT_A', 'OPT_B']) expect(text).not.toContain(secret);
     expect(text).toContain('EDITABLE');
+  });
+
+  it('a mask inside a shadow root hides slotted text from the sidecar too', async () => {
+    const [snap] = await capture('/shadow', 'shadow', { maskSelectors: ['.secret'] });
+    const text = sidecarText(snap);
+    expect(text).not.toContain('SLOTTED_SECRET');
+    expect(text).toContain('"t":"ok"');
+  });
+
+  it('drops an element\'s text when any of it lies under a mask, even if the element is not inside', async () => {
+    const [snap] = await capture('/overlap', 'overlap', { maskSelectors: ['.cover'] });
+    const doc = JSON.parse(sidecarText(snap));
+    const para = doc.elements.find((e) => e.sel === '#para');
+    expect(para).toBeDefined(); // the element itself stays
+    expect(para.t).toBeUndefined();
+    expect(sidecarText(snap)).not.toContain('PARTIAL_SECRET');
+    expect(doc.elements.some((e) => e.t === 'clean')).toBe(true);
+  });
+
+  it('reduces every URL to a file name, cut at ";", and other schemes to the scheme alone', async () => {
+    const [snap] = await capture('/urls', 'urls');
+    const text = sidecarText(snap);
+    for (const secret of ['IMGSET1', 'SECRETPATH10', 'SECRET11', 'alert', 'SECRET12', 'SECRET13', 'x@y', 'TOKEN9', 'SESS14', 'SESS15', 'jsessionid', 'h.example']) {
+      expect(text).not.toContain(secret);
+    }
+    const doc = JSON.parse(text);
+    const bg = (id) => doc.styles[doc.elements.find((e) => e.sel === `#${id}`).s][doc.props.indexOf('background-image')];
+    expect(bg('a')).toBe('image-set(url("a.png") 1dppx)');
+    expect(bg('i')).toBe('url("b.png")'); // %2F decodes to "/": only what follows the last one
+    expect(bg('j')).toBe('url("javascript:")');
+    expect(bg('k')).toBe('url("about:"), url("mailto:")');
+    expect(bg('h')).toBe('url("blob:")');
+    expect(bg('s')).toBe('url("p.png")');
+    expect(doc.elements.find((e) => e.sel === '#m').src).toBe('p.png');
+    expect(doc.elements.find((e) => e.sel === '#n').src).toBe('y.png');
+  });
+
+  it('stops near the size limit inside the page, marking the result truncated', async () => {
+    let collected;
+    await captureScreenshots({ baseUrl, routes: ['/many'], viewports: [{ name: 'd', width: 400, height: 300 }], explain: false }, {
+      runId: 'chars', outputDir: out, networkIdleTimeout: 500,
+      onPage: async (p) => {
+        collected = await collectStyles(p, { props: STYLE_PROPERTIES, maxElements: 2000, limits: STYLES_LIMITS, maxChars: 20000 });
+      }
+    });
+    expect(collected.truncated).toBe(true);
+    expect(JSON.stringify(collected).length).toBeLessThanOrEqual(20000);
+    expect(collected.elements.length).toBeGreaterThan(10);
   });
 
   it('clamps a giant element to the format\'s bounds instead of dropping the whole sidecar', async () => {
