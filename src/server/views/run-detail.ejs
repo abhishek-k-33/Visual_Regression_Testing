@@ -98,6 +98,9 @@
         if (snap.diffUrl) views.push({ key: 'diff', label: 'Diff Highlight' });
         // WAI-ARIA tabs: the first view is selected; the others are hidden panels.
         const tabAttrs = (key) => `role="tabpanel" id="${idBase}-panel-${key}" aria-labelledby="${idBase}-tab-${key}" tabindex="0"`;
+        // "What changed" panel (whatChanged.js); null when there is nothing to show.
+        const wc = snap.whatChangedPanel || null;
+        const overlayRegions = wc && snap.diffUrl ? wc.regions.filter((r) => r.box) : [];
       %>
       <%# tabindex="-1": the j/k shortcuts move focus to the card. -%>
       <article class="snapshot-card" id="<%= idBase %>" data-status="<%= snap.status %>"<% if (snap.baselineStale) { %> data-baseline-stale="true"<% } %> tabindex="-1" aria-labelledby="<%= idBase %>-heading">
@@ -261,9 +264,101 @@
               Diff Highlight: Differing pixels are highlighted in bright neon red (<%= snap.mismatch_percentage.toFixed(2) %>% mismatch)
             </div>
             <div class="image-frame" style="max-width: 1200px; margin: 0 auto;">
-              <img src="<%= url(snap.diffUrl) %>" alt="Diff of <%= snapLabel %>: differing pixels highlighted in red">
+              <%# The overlay sits in a box exactly the size of the image and scrolls and scales with it. -%>
+              <div class="diff-stage">
+                <img src="<%= url(snap.diffUrl) %>" alt="Diff of <%= snapLabel %>: differing pixels highlighted in red">
+                <% if (overlayRegions.length) { %>
+                  <%# Decorative: the regions are listed (and described) in "What changed" below. Percentages come from validated numbers (whatChanged.js). -%>
+                  <div class="region-overlay" aria-hidden="true">
+                    <% overlayRegions.forEach((r) => { %>
+                      <span class="region-box" data-region="<%= r.n %>" style="left: <%= r.box.left %>%; top: <%= r.box.top %>%; width: <%= r.box.width %>%; height: <%= r.box.height %>%"><span class="region-box-label"><%= r.n %></span></span>
+                    <% }) %>
+                  </div>
+                <% } %>
+              </div>
             </div>
           </div>
+        <% } %>
+
+        <% if (wc) { %>
+          <%# "What changed" (1.1.0): everything from changes.json is untrusted and printed escaped. -%>
+          <section class="what-changed" id="<%= idBase %>-what-changed" aria-labelledby="<%= idBase %>-what-changed-heading" tabindex="-1" data-what-changed data-status="<%= wc.status %>">
+            <div class="what-changed-header">
+              <h3 class="what-changed-title" id="<%= idBase %>-what-changed-heading">What changed</h3>
+              <% if (wc.summary) { %><p class="what-changed-summary"><%= wc.summary %></p><% } %>
+            </div>
+            <% if (wc.message) { %>
+              <p class="what-changed-message"><%= wc.message %></p>
+            <% } %>
+            <% if (wc.regions.length) { %>
+              <ol class="wc-regions">
+                <% wc.regions.forEach((r) => { %>
+                  <li class="wc-region" id="<%= idBase %>-region-<%= r.n %>" data-region="<%= r.n %>">
+                    <div class="wc-region-head">
+                      <span class="wc-region-num" aria-hidden="true"><%= r.n %></span>
+                      <h4 class="wc-region-title">Region <%= r.n %> <span class="wc-region-area"><%= r.area %></span></h4>
+                      <% if (snap.diffUrl && r.box) { %>
+                        <button type="button" class="btn-show-region" data-region="<%= r.n %>" aria-controls="<%= idBase %>-panel-diff">Show on diff<span class="visually-hidden"> (region <%= r.n %>)</span></button>
+                      <% } %>
+                    </div>
+                    <ul class="wc-changes">
+                      <% r.changes.forEach((c) => { %>
+                        <li class="wc-change">
+                          <p class="wc-change-head">
+                            <span class="wc-kind"><%= c.kindLabel %></span>
+                            <% if (c.element) { %><code class="wc-element" title="<%= c.selector %>"><%= c.element %></code><% } else { %><span class="wc-element-none">No element in this area</span><% } %>
+                          </p>
+                          <% if (c.props.length) { %>
+                            <ul class="wc-props">
+                              <% c.props.forEach((p) => { %>
+                                <li class="wc-prop">
+                                  <code class="wc-prop-name"><%= p.name %></code>
+                                  <span class="wc-values">
+                                    <span class="visually-hidden">from </span>
+                                    <span class="wc-value"><% if (p.fromSwatch) { %><span class="wc-swatch" aria-hidden="true" style="background-color: <%= p.fromSwatch %>"></span><% } %><code><%= p.from %></code></span>
+                                    <span class="wc-arrow" aria-hidden="true">→</span><span class="visually-hidden"> to </span>
+                                    <span class="wc-value"><% if (p.toSwatch) { %><span class="wc-swatch" aria-hidden="true" style="background-color: <%= p.toSwatch %>"></span><% } %><code><%= p.to %></code></span>
+                                  </span>
+                                </li>
+                              <% }) %>
+                              <% if (c.propsMore > 0) { %>
+                                <li class="wc-prop wc-prop-more">+<%= c.propsMore %> more propert<%= c.propsMore === 1 ? 'y' : 'ies' %></li>
+                              <% } %>
+                            </ul>
+                          <% } %>
+                          <% if (c.text) { %>
+                            <p class="wc-detail">Text <% if (c.text.from === null) { %><em>(none)</em><% } else { %><q><%= c.text.from %></q><% } %> <span aria-hidden="true">→</span><span class="visually-hidden"> changed to </span> <% if (c.text.to === null) { %><em>(none)</em><% } else { %><q><%= c.text.to %></q><% } %></p>
+                          <% } %>
+                          <% if (c.resize) { %>
+                            <p class="wc-detail">Resized from <%= c.resize.from %> to <%= c.resize.to %> px</p>
+                          <% } %>
+                          <% if (c.kind === 'added') { %>
+                            <p class="wc-detail">Added: not on the baseline</p>
+                          <% } else if (c.kind === 'removed') { %>
+                            <p class="wc-detail">Removed: no longer on the page</p>
+                          <% } %>
+                          <% if (c.move) { %>
+                            <p class="wc-detail">Moved <%= c.move.text %><% if (c.move.cause) { const k = c.move.cause; %>, because <code title="<%= k.selector %>"><%= k.element %></code><% if (k.kind === 'text') { %>'s text changed<% } else if (k.kind === 'added') { %> was added<% } else { %>'s <code><%= k.prop %></code> changed from <code><%= k.from %></code> to <code><%= k.to %></code><% } %><% } %></p>
+                          <% } %>
+                          <% if (c.hint) { %>
+                            <p class="wc-detail wc-hint"><%= c.hint %></p>
+                          <% } %>
+                        </li>
+                      <% }) %>
+                    </ul>
+                    <% if (r.more > 0) { %>
+                      <p class="wc-more">+<%= r.more %> more change<%= r.more === 1 ? '' : 's' %> in this region</p>
+                    <% } %>
+                  </li>
+                <% }) %>
+              </ol>
+            <% } %>
+            <% if (wc.notes.length) { %>
+              <ul class="wc-notes">
+                <% wc.notes.forEach((note) => { %><li><%= note %></li><% }) %>
+              </ul>
+            <% } %>
+          </section>
         <% } %>
       </article>
     <% }) %>
@@ -281,8 +376,10 @@
       <div><dt><kbd>a</kbd></dt><dd>Approve the current snapshot and update its baseline</dd></div>
       <div><dt><kbd>r</kbd></dt><dd>Reject the current snapshot (asks you to confirm)</dd></div>
       <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Side-by-side, slider or diff view of the current snapshot</dd></div>
+      <div><dt><kbd>w</kbd></dt><dd>Go to "What changed" of the current snapshot</dd></div>
+      <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous or next changed region, highlighted on the diff</dd></div>
       <div><dt><kbd>?</kbd></dt><dd>Show this help</dd></div>
-      <div><dt><kbd>Esc</kbd></dt><dd>Close this help</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>Close this help, or clear the highlighted region</dd></div>
     </dl>
     <p class="shortcuts-note">Shortcuts are ignored while you type in a field or hold Ctrl, Alt or Cmd. In the comparison slider, use the arrow keys, Page Up, Page Down, Home and End.</p>
     <div class="shortcuts-toggle">
@@ -292,4 +389,4 @@
     <p class="shortcuts-note" id="shortcuts-toggle-note">Turn them off if they get in the way of a screen reader or speech input. Saved in this browser.</p>
   </dialog>
 
-<%- include('partials/footer', { scripts: ['/js/tabs.js', '/js/slider.js', '/js/review-actions.js', '/js/shortcuts.js'] }) %>
+<%- include('partials/footer', { scripts: ['/js/tabs.js', '/js/slider.js', '/js/review-actions.js', '/js/what-changed.js', '/js/shortcuts.js'] }) %>

@@ -29,6 +29,26 @@ function updateScrollableFrames(root = document) {
   }
 }
 
+// Each card's select(), for selectView() (what-changed.js shows a region on the diff tab).
+const selectors = new WeakMap();
+
+/**
+ * Selects one view of a card ('side-by-side', 'slider' or 'diff') as a click on its tab
+ * would, without moving focus unless asked.
+ *
+ * @param {Element} card - .snapshot-card
+ * @param {string} key - data-tab of the tab
+ * @param {{ focus?: boolean }} [options]
+ * @returns {HTMLElement|null} The tab, or null when the card has no such view
+ */
+export function selectView(card, key, { focus = false } = {}) {
+  const select = selectors.get(card);
+  const tab = [...card.querySelectorAll('[role="tab"]')].find((t) => t.dataset.tab === key);
+  if (!select || !tab) return null;
+  select(tab, { focus });
+  return tab;
+}
+
 function initTabs(card) {
   const tabs = [...card.querySelectorAll('[role="tab"]')];
   if (tabs.length === 0) return;
@@ -53,6 +73,7 @@ function initTabs(card) {
     }
   }
 
+  selectors.set(card, select);
   for (const tab of tabs) {
     tab.addEventListener('click', () => select(tab));
   }
