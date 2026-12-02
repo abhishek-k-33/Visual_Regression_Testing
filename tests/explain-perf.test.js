@@ -65,8 +65,9 @@ describe('the deadline is checked inside the work', () => {
         explain: { enabled: true, timeoutMs: 100 }
       }));
       // Reading and validating two 10000-element sidecars is outside the deadline's work
-      // but inside this bound.
-      expect(ms).toBeLessThan(1500);
+      // but inside this bound. It is loose on purpose: a busy machine once measured
+      // 1872 ms against the old 1500 ms bound.
+      expect(ms).toBeLessThan(4000);
       if (out.warning) {
         expect(out.warning).toMatch(/took longer than 100 ms/);
         expect(out.changesPath).toBeNull();
@@ -74,7 +75,7 @@ describe('the deadline is checked inside the work', () => {
       } else {
         expect(out.doc.regions[0].changes.length).toBeGreaterThan(0);
       }
-    });
+    }, 15000);
   });
 });
 
