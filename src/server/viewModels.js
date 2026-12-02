@@ -193,6 +193,53 @@ const CHANGES_NAME = /^[A-Za-z0-9_-]+\.changes\.json$/;
 const changesCache = new Map();
 export const CHANGES_CACHE_MAX = 256;
 
+const pickBox = (b) => (b === null ? null : [b[0], b[1], b[2], b[3]]);
+const pickFromTo = (v, map = (x) => x) => (v === null || v === undefined ? null : { from: map(v.from), to: map(v.to) });
+
+function pickCause(c) {
+  if (c === null) return null;
+  return Object.hasOwn(c, 'kind')
+    ? { selector: c.selector, kind: c.kind }
+    : { selector: c.selector, prop: c.prop, from: c.from, to: c.to };
+}
+
+/**
+ * A copy of a validated visual-ci-changes v1 document with only the fields this version
+ * knows, at every level. Readers validate leniently (a later v1 may add keys); those keys
+ * stay in the file but are never shown, so nothing of the raw document passes through.
+ */
+export function knownChangesFields(doc) {
+  return {
+    schema: doc.schema,
+    version: doc.version,
+    status: doc.status,
+    unavailable_reason: doc.unavailable_reason,
+    image: { width: doc.image.width, height: doc.image.height, baseline_height: doc.image.baseline_height, current_height: doc.image.current_height },
+    page_height_change: pickFromTo(doc.page_height_change),
+    page_width_change: pickFromTo(doc.page_width_change),
+    regions: doc.regions.map((r) => ({
+      id: r.id,
+      box: pickBox(r.box),
+      pixels: r.pixels,
+      more: r.more,
+      changes: r.changes.map((c) => ({
+        kind: c.kind,
+        selector: c.selector,
+        tag: c.tag,
+        props: c.props.map((p) => ({ name: p.name, from: p.from, to: p.to })),
+        props_more: c.props_more,
+        text: pickFromTo(c.text),
+        box: pickFromTo(c.box, pickBox),
+        move: c.move === null ? null : { dx: c.move.dx, dy: c.move.dy },
+        cause: pickCause(c.cause),
+        hint: c.hint
+      }))
+    })),
+    regions_truncated: doc.regions_truncated,
+    styles_truncated: doc.styles_truncated
+  };
+}
+
 /**
  * The "what changed" state of one changes.json: { status, reason, doc }, where status is
  * the document's ('explained', 'partial', 'unexplained', 'unavailable' with its reason),
@@ -220,7 +267,7 @@ export function readWhatChanged(file) {
   }
   let value;
   try {
-    const doc = readChangesFile(file);
+    const doc = knownChangesFields(readChangesFile(file));
     value = Object.freeze({ status: doc.status, reason: doc.unavailable_reason ?? null, doc });
   } catch (err) {
     if (err.code === 'ENOENT') return NONE;
