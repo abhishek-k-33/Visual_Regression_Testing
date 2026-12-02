@@ -6,6 +6,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { chromium } from 'playwright';
 import { AxeBuilder } from '@axe-core/playwright';
 import { startUiServer } from './helpers/ui-fixture.js';
+import { explainReviewRun } from './helpers/changes-fixture.js';
 
 // Every rule runs, including color-contrast, in both themes (the page follows the
 // emulated system colour scheme when no theme is stored).
@@ -17,6 +18,8 @@ const PAGES = [
   { name: 'run detail, slider tab open', path: '/runs/ui-review', openSlider: true },
   { name: 'run detail, help dialog open', path: '/runs/ui-review', openHelp: true },
   { name: 'imported run whose local baselines changed (notices, disabled Approve)', path: '/runs/ui-imported' },
+  { name: 'run detail with "What changed" (regions, swatches, unavailable message)', path: '/runs/ui-explained' },
+  { name: 'run detail, a changed region highlighted on the diff', path: '/runs/ui-explained', showRegion: true },
   { name: 'history', path: '/history/index/desktop' },
   { name: 'error page (unknown run, 404)', path: '/runs/no-such-run', status: 404 }
 ];
@@ -32,6 +35,9 @@ describe('axe accessibility scan (serious/critical violations)', () => {
     ui.createReviewRun('ui-imported', { createdAt: '2026-11-18 10:00:00' });
     ui.db.prepare("UPDATE test_runs SET imported_at = '2026-11-24 09:00:00' WHERE id = 'ui-imported'").run();
     ui.db.prepare("UPDATE snapshots SET baseline_sha256 = ? WHERE run_id = 'ui-imported' AND status = 'DIFF'").run('0'.repeat(64));
+    // A run with changes.json files (1.1.0): an explained and an unavailable snapshot.
+    ui.createReviewRun('ui-explained', { createdAt: '2026-11-17 10:00:00' });
+    explainReviewRun(ui.storageRoot, 'ui-explained');
     browser = await chromium.launch();
   }, 60000);
 
@@ -49,6 +55,10 @@ describe('axe accessibility scan (serious/critical violations)', () => {
         expect(res.status()).toBe(page.status ?? 200);
         if (page.openSlider) {
           await tab.locator('.snapshot-card').nth(1).getByRole('tab', { name: 'Interactive Slider' }).click();
+        }
+        if (page.showRegion) {
+          await tab.getByRole('button', { name: 'Show on diff (region 2)' }).click();
+          await expect.poll(() => tab.locator('.region-box.is-active').count()).toBe(1);
         }
         if (page.openHelp) {
           await tab.keyboard.press('?');
