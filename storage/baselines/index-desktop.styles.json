@@ -1,0 +1,19 @@
+{"schema":"visual-ci-styles","version":1,"png_sha256":"602d40e289f9095d8fdbb358fffc78f3b459cb47791e634c8f8316a6172f18e0","page":{"viewport":{"width":1440,"height":900},"document":{"width":1440,"height":900}},
+"props":["display","position","float","z-index","opacity","visibility","transform","margin-top","margin-right","margin-bottom","margin-left","padding-top","padding-right","padding-bottom","padding-left","border-top-width","border-right-width","border-bottom-width","border-left-width","border-top-color","border-style","border-radius","color","background-color","background-image","font-family","font-size","font-weight","font-style","line-height","letter-spacing","text-align","text-decoration-line","text-transform","box-shadow","flex-direction","justify-content","align-items","gap","overflow"],
+"styles":[
+["block","static","none","auto","1","visible","none","0px","0px","0px","0px","0px","0px","0px","0px","0px","0px","0px","0px","rgb(0, 0, 0)","none","0px","rgb(0, 0, 0)","rgba(0, 0, 0, 0)","none","\"Times New Roman\"","16px","400","normal","normal","normal","start","none","none","none","row","normal","normal","normal","visible"],
+["flex","static","none","auto","1","visible","none","0px","0px","0px","0px","60px","40px","60px","40px","0px","0px","0px","0px","rgb(248, 250, 252)","none","0px","rgb(248, 250, 252)","rgb(11, 16, 32)","none","-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif","16px","400","normal","normal","normal","start","none","none","none","column","center","center","normal","visible"],
+["block","static","none","auto","1","visible","none","0px","0px","0px","0px","48px","48px","48px","48px","1px","1px","1px","1px","rgb(38, 52, 77)","solid","16px","rgb(248, 250, 252)","rgb(21, 31, 51)","none","-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif","16px","400","normal","normal","normal","center","none","none","rgba(0, 0, 0, 0.4) 0px 20px 40px 0px","row","normal","normal","normal","visible"],
+["block","static","none","auto","1","visible","none","0px","0px","21.44px","0px","0px","0px","0px","0px","0px","0px","0px","0px","rgb(56, 189, 248)","none","0px","rgb(56, 189, 248)","rgba(0, 0, 0, 0)","none","-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif","32px","700","normal","normal","normal","center","none","none","none","row","normal","normal","normal","visible"],
+["block","static","none","auto","1","visible","none","16px","0px","32px","0px","0px","0px","0px","0px","0px","0px","0px","0px","rgb(148, 163, 184)","none","0px","rgb(148, 163, 184)","rgba(0, 0, 0, 0)","none","-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif","16px","400","normal","25.6px","normal","center","none","none","none","row","normal","normal","normal","visible"],
+["inline-block","static","none","auto","1","visible","none","0px","0px","0px","0px","14px","28px","14px","28px","0px","0px","0px","0px","rgb(255, 255, 255)","none","8px","rgb(255, 255, 255)","rgb(41, 151, 255)","none","-apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, sans-serif","15px","600","normal","normal","normal","center","none","none","none","row","normal","normal","normal","visible"]
+],
+"elements":[
+{"p":-1,"tag":"html","sel":"html","box":[0,0,1440,840],"s":0},
+{"p":0,"tag":"body","sel":"body","box":[0,0,1440,840],"s":1},
+{"p":1,"tag":"div","sel":"body > div.card","box":[371,277.69,698,284.63],"s":2},
+{"p":2,"tag":"h1","sel":"body > div.card > h1","box":[420,326.69,600,37],"s":3,"t":"Visual CI Live Demonstration"},
+{"p":2,"tag":"p","sel":"body > div.card > p","box":[420,385.13,600,51.19],"s":4,"t":"This is the original, verified baseline master. The button is centered and the …"},
+{"p":2,"tag":"a","sel":"body > div.card > a.btn","box":[616.16,468.31,207.67,45],"s":5,"t":"Deploy to Production"}
+],
+"truncated":false}
