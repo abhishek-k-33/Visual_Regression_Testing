@@ -7,17 +7,20 @@ import { initDb, closeDb, getTestRunById, getSnapshotsByRunId } from '../src/ser
 // The 1.0.0 importer itself, vendored: the current one has changed since.
 import { importRuns, validateManifest } from './fixtures/importer-1.0.0/importRuns.js';
 import { writeZip, folderEntries } from './helpers/zip.js';
+import { validateChanges } from '../src/shared/schemas.js';
 
 // A run folder exactly as visual-ci 1.1.0 writes it (tests/fixtures/run-1.1.0, committed:
-// run.json with the optional styles fields, and the .styles.json sidecars next to the
-// PNGs) must still import with the 1.0.0 importer: run.json stays version 1, the
-// manifest validator ignores keys it does not know, and only run.json and *.png files
-// are staged. The importer under test is 1.0.0's (tests/fixtures/importer-1.0.0).
+// run.json with the optional styles and changes fields, the .styles.json sidecars next to
+// the PNGs and the DIFF's .changes.json) must still import with the 1.0.0 importer:
+// run.json stays version 1, the manifest validator ignores keys it does not know, and
+// only run.json and *.png files are staged. The importer under test is 1.0.0's
+// (tests/fixtures/importer-1.0.0); the current one imports the sidecars too
+// (import-sidecars.test.js).
 
 const FIXTURE = path.resolve('tests/fixtures/run-1.1.0');
 const RUN_DIR = path.join(FIXTURE, 'ci_styles');
 
-describe('a 1.1.0 run (styles sidecars) imports with the 1.0.0 importer', () => {
+describe('a 1.1.0 run (styles sidecars, changes.json) imports with the 1.0.0 importer', () => {
   let tmp;
   let storageRoot;
   let db;
@@ -50,12 +53,17 @@ describe('a 1.1.0 run (styles sidecars) imports with the 1.0.0 importer', () => 
     expect(manifest.snapshots[0]).toMatchObject({
       styles: 'index-desktop.styles.json',
       baseline_styles: 'baselines/index-desktop.styles.json',
+      changes: 'index-desktop.changes.json',
       styles_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-      baseline_styles_sha256: expect.stringMatching(/^[0-9a-f]{64}$/)
+      baseline_styles_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+      changes_sha256: expect.stringMatching(/^[0-9a-f]{64}$/)
     });
-    for (const rel of [manifest.snapshots[0].styles, manifest.snapshots[0].baseline_styles]) {
-      expect(fs.existsSync(path.join(RUN_DIR, rel))).toBe(true);
+    const s = manifest.snapshots[0];
+    for (const [rel, hash] of [[s.styles, s.styles_sha256], [s.baseline_styles, s.baseline_styles_sha256], [s.changes, s.changes_sha256]]) {
+      expect(crypto.createHash('sha256').update(fs.readFileSync(path.join(RUN_DIR, rel))).digest('hex'), rel).toBe(hash);
     }
+    // A valid visual-ci-changes v1 document, as the CLI writes it.
+    expect(validateChanges(JSON.parse(fs.readFileSync(path.join(RUN_DIR, s.changes), 'utf8'))).status).toBe('explained');
   });
 
   it('validateManifest accepts the manifest and ignores the new keys', () => {
@@ -69,6 +77,7 @@ describe('a 1.1.0 run (styles sidecars) imports with the 1.0.0 importer', () => 
     const result = validateManifest(manifest, staged, 'run.json');
     expect(result.snapshots).toHaveLength(1);
     expect(Object.keys(result.snapshots[0])).not.toContain('styles');
+    expect(Object.keys(result.snapshots[0])).not.toContain('changes');
   });
 
   async function expectImported(source) {
@@ -85,7 +94,7 @@ describe('a 1.1.0 run (styles sidecars) imports with the 1.0.0 importer', () => 
       }
     };
     walk(imported, '');
-    // The sidecars are not staged by this importer: only the referenced PNGs arrive.
+    // Neither the sidecars nor changes.json are staged by this importer: only the referenced PNGs arrive.
     expect(files.sort()).toEqual(['baselines/index-desktop.png', 'index-desktop-diff.png', 'index-desktop.png']);
   }
 

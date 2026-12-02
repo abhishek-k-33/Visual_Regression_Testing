@@ -535,6 +535,33 @@ describe('POST /api/imports', () => {
       expect(res.json.error).toContain('\\u{9B}');
     });
 
+    it('422: a sidecar with a bidi character, a hash or a png_sha256 that does not match', async () => {
+      const cases = [
+        [{ edit: (d) => { d.changes.regions[0].changes[0].selector = 'body\u202eevil'; } }, /index-desktop\.changes\.json" is not a valid changes file/],
+        [{ edit: (d) => { d.styles = d.baselineStyles; } }, /index-desktop\.styles\.json" describes a different screenshot/],
+        [{ tamper: (runDir) => fs.appendFileSync(path.join(runDir, 'index-desktop.changes.json'), ' ') }, /does not match changes_sha256/]
+      ];
+      for (const [i, [{ edit, tamper }, message]] of cases.entries()) {
+        const dir = fs.mkdtempSync(path.join(root, 'ci-'));
+        const { runDir } = writeFakeRun(dir, { runId: `ci_bad_${i}`, sidecars: true, edit });
+        tamper?.(runDir);
+        const res = await post({ body: fs.readFileSync(writeZip(path.join(root, `bad-${i}.zip`), folderEntries(runDir, `ci_bad_${i}`))) });
+        expect(res.status, res.text).toBe(422);
+        expect(res.json.error).toMatch(message);
+        expect(res.json.error).not.toMatch(RAW_CONTROL);
+        expect(getTestRunById(`ci_bad_${i}`, db)).toBeFalsy();
+      }
+      expect(fs.existsSync(path.join(storageRoot, 'runs')) ? fs.readdirSync(path.join(storageRoot, 'runs')) : []).toEqual([]);
+    });
+
+    it('413: a changes.json over its 256 KB limit', async () => {
+      const pad = 'x'.repeat(256 * 1024);
+      const { body } = artifact({ runId: 'ci_big_changes', sidecars: true, edit: (d) => { d.changes = JSON.stringify({ ...d.changes, pad }); } });
+      const res = await post({ body });
+      expect(res.status).toBe(413);
+      expect(res.json.error).toContain('256 KB');
+    });
+
     it('409 is not reachable without a run id, but id collisions are renamed', async () => {
       const { body } = artifact({ runId: 'ci_twice', createdAt: new Date('2026-11-24T08:00:00Z') });
       expect((await post({ body })).status).toBe(201);
@@ -639,7 +666,8 @@ describe('POST /api/imports', () => {
   it('stays responsive: requests are served while a large import runs, without blocking reads', async () => {
     // ~40 MB per image (3 images): unpacking, hashing and writing take a while, but are
     // all streamed, so the event loop keeps serving requests.
-    const { body } = artifact({ runId: 'ci_big', padBytes: 40 * 1024 * 1024 });
+    // With the 1.1.0 sidecars: they are parsed and checked while streaming, never read back.
+    const { body } = artifact({ runId: 'ci_big', padBytes: 40 * 1024 * 1024, sidecars: true });
     // The real guard: no imported file is ever read synchronously (whole or in part).
     const readFileSync = vi.spyOn(fs, 'readFileSync');
     const openSync = vi.spyOn(fs, 'openSync');
@@ -660,6 +688,7 @@ describe('POST /api/imports', () => {
     const res = await upload;
     expect(res.status).toBe(201);
     expect(getSnapshotsByRunId('ci_big', db)).toHaveLength(1);
+    expect(fs.existsSync(path.join(storageRoot, 'runs', 'ci_big', 'index-desktop.changes.json'))).toBe(true);
 
     const underStorage = (p) => typeof p === 'string' && p.startsWith(storageRoot);
     expect(readFileSync.mock.calls.map(([p]) => p).filter(underStorage)).toEqual([]);

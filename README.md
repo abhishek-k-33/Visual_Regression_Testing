@@ -62,6 +62,7 @@ An open-source, self-hosted visual regression testing engine and interactive rev
 Visual Regression Testing Project/
 ├── package.json                   # The visual-ci npm package: bin, files allowlist (.js/.ejs/.css under src/), engines, scripts
 ├── LICENSE                        # MIT
+├── CHANGELOG.md                   # Release notes per version, incl. limit changes (not in the npm package)
 ├── RELEASING.md                   # Release checklist: npm (trusted publishing), the GHCR image, the GitHub release (not in the npm package)
 ├── visual.config.json             # Visual regression test specifications
 ├── Dockerfile                     # Standardized Playwright + Ubuntu font container
@@ -181,13 +182,15 @@ Visual Regression Testing Project/
     ├── approve-styles.test.js     # Approval moves the styles sidecar with its PNG: removal, rollback, symlinks, 409
     ├── styles-sidecar.test.js     # snapshotFiles, explain config, validateStyles, sidecar size cap/read/promote, git settings
     ├── styles-capture.test.js     # Chromium: what the collector records and skips, masks, byte-identical PNG, time budget
-    ├── styles-baselines.test.js   # Sidecars follow new baselines, per-run copies and --update-baselines; run.json fields
+    ├── styles-baselines.test.js   # Sidecars follow new baselines, per-run copies and --update-baselines; run.json fields; reused run ids leave no stale copy
     ├── explain.test.js            # What changed, pure: regions, matching, every classification, causes, caps, validateChanges, format, 300 ms budget
     ├── explain-wiring.test.js     # compareSnapshot writes changes.json: which sidecars, unavailable reasons, explain off, failures, stale files, run.json
     ├── explain-perf.test.js       # Hostile shapes (10000 moved / piled-up elements): the deadline inside the work, bounded causes, pass 3 and fitting
     ├── explain-demo.test.js       # Chromium: the demo's regressed page is explained (h1 colour, button background, move cause), --json -
     ├── import-compat.test.js      # A 1.1.0 run (fixtures/run-1.1.0) still imports with the vendored 1.0.0 importer (fixtures/importer-1.0.0)
-    ├── import-entries.test.js     # Import limits: staged files vs all entries; a 500-snapshot artifact with sidecars
+    ├── import-entries.test.js     # Import limits: staged files vs all entries; a 1000-snapshot failing artifact with every sidecar
+    ├── import-sidecars.test.js    # Import of sidecars and changes.json: byte for byte, approval, hostile files (hashes, png_sha256, size, shape, bidi, traversal), unlisted ignored, budgets, a timed hostile zip
+    ├── import-explain-e2e.test.js # Chromium: the demo's explained run zipped, imported by visual-ci import and POST /api/imports, files identical
     ├── styles-hardening.test.js   # Chromium: hostile pages, fixed boxes vs PNG pixels, shadow/partial masks, URL reduction, form text, clamping, size budget
     ├── styles-hardening-unit.test.js # explain shorthand/timeout/typos, the 8M-character guard, text dropping, short temp names
     ├── long-names.test.js         # 250-byte screenshot names: compare, approve and capture without sidecars
@@ -227,7 +230,7 @@ Visual Regression Testing Project/
     ├── helpers/ui-fixture.js      # Browser-test fixture: app on a free port, temp storage, generated PNGs
     ├── helpers/zip.js             # Tiny zip writer for tests (builds malicious archives on the fly)
     ├── helpers/gha-expr.js        # Evaluates the GitHub Actions expressions (if:, env:) the action uses, for step-by-step tests
-    ├── helpers/fake-run.js        # Writes a valid CI run folder (images + run.json) without a browser
+    ├── helpers/fake-run.js        # Writes a valid CI run folder (images + run.json, optionally the 1.1.0 sidecars) without a browser
     ├── helpers/explain-fixtures.js # Synthetic styles sidecars, diff masks and diff images for the explain tests
     ├── verify-phase-1.js          # Phase 1 deliverable verification script
     ├── verify-phase-2.js          # Phase 2 deliverable verification script
@@ -558,11 +561,12 @@ visual-ci import <path> [options]
 - **Ids:** a run keeps its CI id. If that id is already used by a different local run (compared ignoring case, as macOS and Windows file systems do), it is imported as `<id>-imp2` (then `-imp3`, ...). Importing the same artifact again changes nothing and says *already imported*. `--run-id` picks the id yourself (it must be free).
 - **Approving an imported run:** approval copies the CI screenshot into your local `baselines/`, then you commit it as usual. It only works while your local baseline is **exactly the one CI compared against** (CI's hash is kept from `run.json`). If it differs (your branch is behind or ahead of the commit CI tested, or the baseline was changed or approved since), the run page says *"Your local baseline differs from the one CI compared against, so approving would be refused"* and disables **Approve** for that snapshot (and **Approve all pending**); the API answers `409 Conflict`. Check out the commit CI tested (or update your branch) or re-run the tests locally, then review that result. Reject still works.
 - **Only artifacts with `run.json`:** artifacts from before `run.json` existed can't be imported (*"no run.json found"*); re-run CI.
-- **What is checked:** the archive is untrusted. Only `run.json` and `*.png` files are extracted, into a private staging folder inside the storage root that is removed afterwards. Absolute paths, `..`, backslashes, control or invisible formatting characters in names (e.g. terminal escape sequences, bidi overrides), symlinks and duplicate entries are refused or skipped; anything quoted from the archive in a message is escaped. When importing a folder, symlinks are never followed below the folder you name, and a folder or file swapped for a symlink or a pipe while it is being read is skipped; at most 2000 extracted files (`run.json` and PNGs; since 1.1.0 the styles sidecars and other files don't count) and 20,000 entries in all, 50 MB per image, 1 MB per `run.json` and 500 MB in total, counted while unpacking, not taken from the archive's headers. Every `run.json` is validated strictly (schema and version, run id, routes, viewports, statuses, numbers; no control or bidi characters in any string); file names are re-derived from each snapshot's route and viewport rather than trusted; every referenced image must be a real PNG (at most 16384 x 65536 pixels) whose SHA-256 matches the manifest, and the compared baseline's hash must be present. If any run in the input fails a check, nothing is imported.
+- **What is checked:** the archive is untrusted. Only `run.json`, `*.png` files and (since 1.1.0) the "what changed" files `*.styles.json` and `*.changes.json` are extracted, into a private staging folder inside the storage root that is removed afterwards. Absolute paths, `..`, backslashes, control or invisible formatting characters in names (e.g. terminal escape sequences, bidi overrides), symlinks and duplicate entries are refused or skipped; anything quoted from the archive in a message is escaped. When importing a folder, symlinks are never followed below the folder you name, and a folder or file swapped for a symlink or a pipe while it is being read is skipped; at most 6001 extracted files (`run.json`, PNGs and sidecars: as many files as one run of 1000 failing snapshots has, six each plus `run.json`; other files don't count) and 20,000 entries in all; 50 MB per image, 4 MB per `run.json` and 500 MB for `run.json` and PNGs together (the same as before 1.1.0); 2 MB per styles sidecar, 256 KB per `changes.json` and 512 MB for all sidecars together, a budget of their own; counted while unpacking, not taken from the archive's headers. Every `run.json` is validated strictly (schema and version, run id, routes, viewports, statuses, numbers; no control or bidi characters in any string); file names are re-derived from each snapshot's route and viewport rather than trusted; every referenced image must be a real PNG (at most 16384 x 65536 pixels) whose SHA-256 matches the manifest, and the compared baseline's hash must be present. If any run in the input fails a check, nothing is imported.
+- **Styles sidecars and `changes.json` (since 1.1.0):** they come along with the run, byte for byte, into `runs/<id>/` next to their screenshots (`<name>.styles.json` and `<name>.changes.json`; `baselines/<name>.styles.json` for the compared baseline copy). The dashboard finds them there by name, and approving an imported snapshot promotes its sidecar to your `baselines/` just like a local run. While unpacking they are only hashed. A sidecar is looked at only when its `run.json` lists it: its name is re-derived from the route and viewport (`run.json` can't point anywhere else), and its SHA-256 must match `styles_sha256`, `baseline_styles_sha256` or `changes_sha256`. Only then is it read, one file at a time: its raw JSON may be at most 64 levels deep, with at most 64 keys per object and 300,000 values in all (what visual-ci writes is far below that), so no file can be expensive to check; it must be UTF-8 JSON that its validator accepts (`changes.json` in reader mode, which ignores keys it does not know, so a later 1.x can add fields; such keys are kept in the file but never shown); no string or key anywhere in it may hold a control or bidi character; and a styles sidecar's `png_sha256` must be the hash of its own screenshot (or of the compared baseline). A listed sidecar over its size limit gives `413`; anything else wrong with a listed one gives `422`; either way nothing is imported. Sidecars that no `run.json` lists (for example left behind by an earlier run with the same run id, or outside every run folder) are ignored like stray PNGs, whatever their size or content: never read, never imported, and `visual-ci import` prints *"N sidecar files not listed in any run.json were ignored"* (the dashboard writes it to its log). Runs from 1.0.0 (no sidecar fields) and runs made with `explain` off (fields `null`, no files) import exactly as before.
 - **Dashboard upload limits:** the zip may be at most **200 MB** (`VISUAL_IMPORT_MAX_UPLOAD_BYTES`; the page refuses a bigger file before sending it, and the server stops reading once the limit is passed). **One import at a time:** a second upload while one is running is refused with `503` and `Retry-After` (not queued); try again when the first has finished. **Idle timeout:** an upload that sends nothing for 30 s (`VISUAL_IMPORT_IDLE_TIMEOUT_MS`) is disconnected and its temp file removed, so a stalled client can't hold the one-import slot. **Disk guard:** an upload is refused with `507` when the storage folder's disk, or the disk of `runs/` (where the archive is unpacked, if it is a different one), has less than max(2 x the upload limit, 1 GB) free (skipped where the platform can't tell). Server-side failures answer `500` with only an error code; the details are in the dashboard's log. The command-line import has none of these limits besides the archive checks above.
 - **Who can import:** anyone who can reach the dashboard can import runs, the same trust level as approving baselines (there is no login). Keep the default `HOST=127.0.0.1` unless you are on a trusted network; uploads get the same cross-site (CSRF) and DNS-rebinding protection as approvals (see *Cross-site protection* above).
-- **The server stays responsive while importing:** each file's SHA-256 and PNG header are computed while it is unpacked, so validation never reads whole files synchronously, and the dashboard keeps answering other requests during an import.
-- **Same code for both:** the work is done by `importRuns(source, { storageRoot, db, runId })` in `src/server/importRuns.js`, which reports failures with an HTTP-style `status` (`400` unreadable or unsafe input, `409` id taken, `413` too large, `422` no valid run).
+- **The server stays responsive while importing:** each file's SHA-256 and PNG header are computed while it is unpacked, so validation never reads whole files synchronously, and the dashboard keeps answering other requests during an import. Listed sidecars are read back asynchronously and checked one at a time after every `run.json` has passed, with a pause for other requests after each (a file at the limits takes well under 100 ms); unlisted ones are never parsed, so a small archive full of hostile sidecars costs no more than unpacking it.
+- **Same code for both:** the work is done by `importRuns(source, { storageRoot, db, runId })` in `src/server/importRuns.js`, which reports failures with an HTTP-style `status` (`400` unreadable or unsafe input, `409` id taken, `413` too large, `422` no valid run or an invalid file in it).
 - **Interrupted imports:** an upload is streamed to a hidden `.upload-*` file and the archive unpacked into a hidden `.import-*` folder in the storage root; both are removed afterwards whatever happens (also when the browser cancels the upload), and leftovers of a crashed process are cleaned up by the next import once they are an hour old. Hidden (dot-named) paths are never served under `/storage`.
 
 ### 7. Build the Static Demo (GitHub Pages)
@@ -706,11 +710,11 @@ On the run page, every `DIFF` snapshot with a `changes.json` gets a **What chang
 #### Styles sidecars (`<name>.styles.json`)
 
 - **What is written.** Next to every screenshot, `visual-ci test` and `capture` write `<name>.styles.json` (e.g. `index-desktop.styles.json` next to `index-desktop.png`): for every visible element, its tag, a short selector, its box in page pixels, 40 computed CSS properties (layout, box model, colours, fonts) and its own text. Elements are recorded in document order, at most `explain.maxElements` of them, and a sidecar stays under 1 MB (texts are dropped first, from the end of the page, then elements; the file then says `"truncated": true`). Each sidecar records the SHA-256 of its screenshot, so it can never be paired with the wrong image. A screenshot whose file name is so long (over 243 bytes) that `.styles.json` would not fit has no sidecar.
-- **Where.** `runs/<id>/<name>.styles.json` for the screenshot, `runs/<id>/baselines/<name>.styles.json` for the baseline it was compared with, and `baselines/<name>.styles.json` next to each approved baseline. A new baseline, `--update-baselines` and approving in the dashboard all move the sidecar together with its PNG; when the new screenshot has no sidecar, the old baseline sidecar is removed. `run.json` lists them in the optional `styles`, `styles_sha256`, `baseline_styles` and `baseline_styles_sha256` fields (still `version: 1`; older dashboards import these runs and simply ignore the sidecars).
+- **Where.** `runs/<id>/<name>.styles.json` for the screenshot, `runs/<id>/baselines/<name>.styles.json` for the baseline it was compared with, and `baselines/<name>.styles.json` next to each approved baseline. A new baseline, `--update-baselines` and approving in the dashboard all move the sidecar together with its PNG; when the new screenshot has no sidecar, the old baseline sidecar is removed. `run.json` lists them in the optional `styles`, `styles_sha256`, `baseline_styles` and `baseline_styles_sha256` fields (still `version: 1`). `visual-ci import` and the dashboard upload of 1.1.0 bring the sidecars along and verify them (see [Review a CI Run Locally](#6-review-a-ci-run-locally-dashboard-upload-or-visual-ci-import)); older dashboards import these runs and simply ignore the sidecars.
 - **Commit them with your baselines.** `git add storage/baselines` picks them up. Add `*.styles.json -diff linguist-generated` to `.gitattributes` to keep them out of text diffs and GitHub's language stats (this repository does). Baselines captured before 1.1.0 have no sidecar: comparing against them works as before, and "what changed" is just unavailable until they are captured again.
 - **Privacy.** A sidecar stores page text: up to 80 characters of each element's own text. It also stores ids and class names (in the selectors) and file names: of `<img>` sources and of `url(...)` images in `background-image`, without the rest of the URL (no host, path, query string, fragment or `;` parameters such as `;jsessionid=`, so signed-URL tokens are not kept; `data:` URLs only as their media type, and other non-web URLs such as `javascript:`, `mailto:` or `blob:` only as their scheme). The text of `textarea`, `select` and `option` is never stored (input values never are); `contenteditable` text is, as it is page text. Elements matched by `maskSelectors` are left out completely, with everything inside them, and so is anything else lying entirely inside a masked area; an element whose own text is even partly under a masked area keeps no text (this also covers page text shown through a shadow-DOM mask's `<slot>`). Set `"explain": false` if your pages show data that must not end up in CI artifacts or in git: then no sidecar is written, none is copied into a run folder (also not an existing baseline's), and promoting a screenshot to a baseline removes the old baseline sidecar.
 - **Untrusted pages.** The page's own scripts cannot interfere: collection runs in a separate JavaScript world of the browser (an *isolated world*, which shares the page's elements but none of its code), so a page that replaces built-in functions cannot hang it, hide masked elements from it or inflate its result. It never scrolls the page and has a deadline (`explain.timeoutMs`); the page stops collecting near the size limit, and what comes back is checked (8,388,608 characters at most) before it is read.
-- **Importing into an older dashboard.** A run with sidecars has up to five files per snapshot, six for a failing one (its `changes.json`). A 1.0.0 dashboard or `visual-ci import` counts every file against its 2000-entry limit, so it can't import runs of more than about 330 to 400 snapshots made with sidecars: update the dashboard to 1.1.0 (which counts only the files it extracts).
+- **Importing into an older dashboard.** A run with sidecars has up to five files per snapshot, six for a failing one (its `changes.json`). A 1.0.0 dashboard or `visual-ci import` counts every file against its 2000-entry limit, so it can't import runs of more than about 330 to 400 snapshots made with sidecars, and its 1 MB `run.json` limit is too small for the largest runs (about 1.2 to 1.5 MB for 1000 snapshots). Update the dashboard to 1.1.0: it imports the sidecars too, and accepts as many files as one run of 1000 failing snapshots has (6001), and a `run.json` of up to 4 MB.
 - **Limits.** Shadow DOM and iframe contents are not recorded (only the host or `<iframe>` element), nor are `::before`/`::after`. CSS masks are matched exactly, in the document and in open shadow roots; XPath masks in the document; masks in Playwright-only syntax (`text=`, `>>`, `:has-text()`...) only by their masked areas. Boxes are page coordinates: for a page that has scrolled itself, `position: fixed` elements are recorded at their viewport position plus the scroll offset, which is where the full-page screenshot draws them (tested against the PNG's pixels); `position: sticky` elements are recorded where they are on the loaded page. Collection happens before the screenshot and does not change it (the PNG is byte-identical with `explain` on or off); it adds about 0.1 seconds per screenshot for a page of 2000 elements.
 
 ---
@@ -1097,7 +1101,7 @@ node tests/verify-phase-5.js
  ✓ tests/sync-readme-version.test.js (7 tests)
  ✓ tests/manifest.test.js (20 tests)
  ✓ tests/import.test.js (104 tests)
- ✓ tests/upload-import.test.js (33 tests)
+ ✓ tests/upload-import.test.js (35 tests)
  ✓ tests/import-ui.test.js (11 tests)
  ✓ tests/per-run-baselines.test.js (11 tests)
  ✓ tests/approve-all.test.js (21 tests)
@@ -1105,7 +1109,7 @@ node tests/verify-phase-5.js
  ✓ tests/approve-styles.test.js (13 tests)
  ✓ tests/styles-sidecar.test.js (72 tests)
  ✓ tests/styles-capture.test.js (17 tests)
- ✓ tests/styles-baselines.test.js (15 tests)
+ ✓ tests/styles-baselines.test.js (18 tests)
  ✓ tests/explain.test.js (104 tests)
  ✓ tests/explain-wiring.test.js (22 tests)
  ✓ tests/explain-perf.test.js (11 tests)
@@ -1113,8 +1117,10 @@ node tests/verify-phase-5.js
  ✓ tests/styles-hardening.test.js (14 tests)
  ✓ tests/styles-hardening-unit.test.js (25 tests)
  ✓ tests/long-names.test.js (3 tests)
- ✓ tests/import-entries.test.js (6 tests)
+ ✓ tests/import-entries.test.js (8 tests)
  ✓ tests/import-compat.test.js (5 tests)
+ ✓ tests/import-sidecars.test.js (73 tests)
+ ✓ tests/import-explain-e2e.test.js (4 tests)
  ✓ tests/server.test.js (52 tests)
  ✓ tests/serve.test.js (21 tests)
  ✓ tests/storage-dir.test.js (3 tests)
@@ -1128,8 +1134,8 @@ node tests/verify-phase-5.js
  ✓ tests/what-changed-ui.test.js (12 tests)
  ✓ tests/what-changed.test.js (48 tests)
 
- Test Files  57 passed (57)
-      Tests  1607 passed (1607)
+ Test Files  59 passed (59)
+      Tests  1691 passed (1691)
 ```
 
 ---
