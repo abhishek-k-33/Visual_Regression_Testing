@@ -57,7 +57,9 @@ describe('axe accessibility scan (serious/critical violations)', () => {
           await tab.locator('.snapshot-card').nth(1).getByRole('tab', { name: 'Interactive Slider' }).click();
         }
         if (page.showRegion) {
-          await tab.getByRole('button', { name: 'Show on diff (region 2)' }).click();
+          // From the keyboard: a mouse would leave the button hovered, mid colour transition.
+          await tab.getByRole('button', { name: 'Show on diff (region 2)' }).focus();
+          await tab.keyboard.press('Enter');
           await expect.poll(() => tab.locator('.region-box.is-active').count()).toBe(1);
         }
         if (page.openHelp) {
