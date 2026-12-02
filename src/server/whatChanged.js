@@ -152,17 +152,19 @@ function notesOf(doc) {
  */
 export function whatChangedPanel(whatChanged) {
   if (!whatChanged || whatChanged.status === 'none') return null;
-  if (whatChanged.status === 'unavailable') {
-    return { status: 'unavailable', message: UNAVAILABLE[whatChanged.reason] || UNAVAILABLE.unreadable, summary: null, regions: [], notes: [] };
-  }
   const { doc } = whatChanged;
-  const regions = doc.regions.map((region, i) => ({
+  // An unavailable document still says where things changed (its regions, no entries); an
+  // unreadable file (no doc) says nothing more.
+  const regions = (doc ? doc.regions : []).map((region, i) => ({
     n: i + 1,
     box: overlayBox(region.box, doc.image),
     area: `${boxSize(region.box)} px at ${num(region.box[0])}, ${num(region.box[1])}`,
     more: region.more,
     changes: region.changes.map(changeView)
   }));
+  if (whatChanged.status === 'unavailable') {
+    return { status: 'unavailable', message: UNAVAILABLE[whatChanged.reason] || UNAVAILABLE.unreadable, summary: null, regions, notes: [] };
+  }
   const count = regions.length;
   let summary = null;
   if (count > 0) {

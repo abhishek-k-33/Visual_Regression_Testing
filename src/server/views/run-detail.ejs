@@ -301,6 +301,9 @@
                         <button type="button" class="btn-show-region" data-region="<%= r.n %>" aria-controls="<%= idBase %>-panel-diff">Show on diff<span class="visually-hidden"> (region <%= r.n %>)</span></button>
                       <% } %>
                     </div>
+                    <% if (r.changes.length === 0) { %>
+                      <p class="wc-detail wc-no-details">No details for this region.</p>
+                    <% } else { %>
                     <ul class="wc-changes">
                       <% r.changes.forEach((c) => { %>
                         <li class="wc-change">
@@ -346,6 +349,7 @@
                         </li>
                       <% }) %>
                     </ul>
+                    <% } %>
                     <% if (r.more > 0) { %>
                       <p class="wc-more">+<%= r.more %> more change<%= r.more === 1 ? '' : 's' %> in this region</p>
                     <% } %>
@@ -377,7 +381,8 @@
       <div><dt><kbd>r</kbd></dt><dd>Reject the current snapshot (asks you to confirm)</dd></div>
       <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Side-by-side, slider or diff view of the current snapshot</dd></div>
       <div><dt><kbd>w</kbd></dt><dd>Go to "What changed" of the current snapshot</dd></div>
-      <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous or next changed region, highlighted on the diff</dd></div>
+      <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Previous or next changed region, highlighted on the diff (also with AltGr or Alt)</dd></div>
+      <div><dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>The same, on any keyboard layout</dd></div>
       <div><dt><kbd>?</kbd></dt><dd>Show this help</dd></div>
       <div><dt><kbd>Esc</kbd></dt><dd>Close this help, or clear the highlighted region</dd></div>
     </dl>

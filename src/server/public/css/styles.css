@@ -2482,9 +2482,11 @@ kbd {
   font-weight: 700;
 }
 
+/* Not only another colour: a ring around the badge marks the highlighted region */
 .wc-region.is-active .wc-region-num {
   background-color: var(--region-label-active-bg);
   color: var(--region-label-active-text);
+  box-shadow: 0 0 0 2px var(--bg-table), 0 0 0 4px var(--region-outline-active);
 }
 
 .wc-region-title {
@@ -2506,6 +2508,8 @@ kbd {
 .btn-show-region {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-height: 44px;
   margin-left: auto;
   padding: 6px 12px;
   background-color: var(--primary-tint-bg);
@@ -2741,8 +2745,6 @@ kbd {
   }
   .btn-show-region {
     width: 100%;
-    min-height: 44px;
-    justify-content: center;
     margin-left: 0;
     font-size: 13px;
   }
