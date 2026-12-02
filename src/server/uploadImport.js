@@ -236,7 +236,8 @@ export async function handleImportUpload(req, res, { storageRoot, db, maxBytes =
     bodyDone = true;
     if (received === 0) throw new ImportError(400, 'The upload was empty: send the artifact .zip as the request body.');
 
-    const { runs } = await importRuns({ kind: 'zip', file: tempFile }, { storageRoot, db });
+    const { runs, warnings = [] } = await importRuns({ kind: 'zip', file: tempFile }, { storageRoot, db });
+    for (const warning of warnings) console.warn(`[WARN] Import: ${sanitizeForDisplay(warning)}`);
     // 201 when at least one run was created; 200 when everything was already imported.
     reply = {
       status: runs.some((r) => !r.alreadyImported) ? 201 : 200,
