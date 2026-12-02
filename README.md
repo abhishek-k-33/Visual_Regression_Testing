@@ -124,7 +124,8 @@ Visual Regression Testing Project/
 │       ├── uploadImport.js        # POST /api/imports: capped streaming upload, one import at a time, disk guard
 │       ├── paths.js               # Storage root and PNG path allowlist checks
 │       ├── security.js            # Host allowlist + CSRF checks for the unauthenticated dashboard
-│       ├── viewModels.js          # Shapes DB rows into what the templates render (incl. /storage URLs)
+│       ├── viewModels.js          # Shapes DB rows into what the templates render (incl. /storage URLs, changes.json)
+│       ├── whatChanged.js         # The run page's What changed panel: wording, rgb() swatches, overlay boxes in %
 │       ├── urls.js                # url()/pageLocals(): base-path handling so pages also work under a sub-path
 │       ├── routes/                # Express routers (`/api`, `/`)
 │       │   ├── api.js             # REST API for runs and snapshot approval
@@ -145,7 +146,8 @@ Visual Regression Testing Project/
 │               ├── slider.js      # Split slider (ARIA slider: keyboard + pointer events)
 │               ├── import-upload.js  # "Import CI run" button and drag-and-drop upload (live dashboard only)
 │               ├── review-actions.js # Approve / Reject buttons and "Approve all pending"
-│               └── shortcuts.js   # Run page keyboard shortcuts (j/k/a/r/1-3/?) and help dialog
+│               ├── what-changed.js # What changed: Show on diff, region highlight, focus, Esc
+│               └── shortcuts.js   # Run page keyboard shortcuts (j/k/a/r/1-3/w/[/]/?) and help dialog
 ├── scripts/
 │   ├── check-package.js           # prepublishOnly: npm pack --dry-run must hold only the allowlist, nothing secret-looking
 │   ├── image-source-hash.sh       # SHA-256 of the image's source files: the published image's label, checked by the action
@@ -219,6 +221,9 @@ Visual Regression Testing Project/
     ├── reporter.test.js           # Markdown reporter & CI step summary tests
     ├── a11y-axe.test.js           # axe-core scan of every page type in headless Chromium
     ├── keyboard-ui.test.js        # Keyboard & screen-reader behaviour: tabs, slider, shortcuts, skip link
+    ├── what-changed.test.js       # What changed panel: finding/reading changes.json (Docker paths, symlinks, cache), wording, swatches, escaping
+    ├── what-changed-ui.test.js    # Chromium: the panel, Show on diff, box positions on the scaled image, w/[/]/Esc, reduced motion, 375px
+    ├── helpers/changes-fixture.js # visual-ci-changes documents that pass the strict validator, for the dashboard tests
     ├── helpers/ui-fixture.js      # Browser-test fixture: app on a free port, temp storage, generated PNGs
     ├── helpers/zip.js             # Tiny zip writer for tests (builds malicious archives on the fly)
     ├── helpers/gha-expr.js        # Evaluates the GitHub Actions expressions (if:, env:) the action uses, for step-by-step tests
@@ -598,7 +603,7 @@ visual-ci init [options]
 
 ### 9. What changed
 
-**Since 1.1.0.** A failing snapshot says *what* changed, not only *where* pixels differ: "the heading's `color` went from `rgb(56, 189, 248)` to `rgb(244, 63, 94)`", "the button moved 8px down because the paragraph's `margin-bottom` went from `32px` to `48px`". It is built from two things visual-ci records: the diff image, and a *styles sidecar* (the computed CSS of every visible element) next to each screenshot and baseline. The dashboard panel that shows it comes in a later release; today it is in `changes.json`, the `--json` result, the terminal, the step summary and the pull request comment.
+**Since 1.1.0.** A failing snapshot says *what* changed, not only *where* pixels differ: "the heading's `color` went from `rgb(56, 189, 248)` to `rgb(244, 63, 94)`", "the button moved 8px down because the paragraph's `margin-bottom` went from `32px` to `48px`". It is built from two things visual-ci records: the diff image, and a *styles sidecar* (the computed CSS of every visible element) next to each screenshot and baseline. You find it in the dashboard's [What changed panel](#what-changed-panel), `changes.json`, the `--json` result, the terminal, the step summary and the pull request comment.
 
 ```text
     [FAIL] / @ desktop (1.98% mismatch > 1% threshold)
@@ -688,6 +693,16 @@ Example (from the demo's regressed page; 2 of its 5 regions):
 
 Every entry has the same keys: `kind`, `selector` and `tag` (`null` only for an unexplained region with no recorded element), `props`, `props_more`, `text` (`{ from, to }`, either `null` when there is no text on that side), `box` (`{ from, to }` as `[x, y, width, height]` page pixels; `from` is `null` when added, `to` when removed), `move` (`{ dx, dy }`), `cause` and `hint` (unexplained entries only).
 
+#### What changed panel
+
+On the run page, every `DIFF` snapshot with a `changes.json` gets a **What changed** section under its comparison views:
+
+- **The regions, numbered,** each with its changes in plain words: a style property `from → to` (with a small colour swatch when both sides are plain `rgb()`/`rgba()` colours), a text change, *Moved 14 px right, 8 px down, because `p`'s `margin-bottom` changed from `32px` to `48px`*, a resize, an added or removed element, or for an unexplained area a hint (an image, a canvas, a font or rendering difference). "+N more" when a region or an entry was cut short, and a line when the page got taller or wider.
+- **Show on diff** opens the **Diff Highlight** view and highlights that region. Numbered boxes are drawn over the diff image for every region; they are placed in percent of the image, so they stay on their pixels when the image is scaled (any window width) and scroll with it in a tall screenshot. The highlighted one is outlined in purple, the others fade.
+- **When it can't say:** *Style details unavailable* with the reason (for example, the baseline was captured before 1.1.0: re-capture it), or *No style or text difference found — likely an image, font or canvas change*. Snapshots without a `changes.json` (older runs, `explain` off) show nothing extra.
+- **Keyboard:** <kbd>w</kbd> goes to the current snapshot's panel, <kbd>[</kbd> / <kbd>]</kbd> highlight the previous / next region on its diff, and <kbd>Esc</kbd> clears the highlight and returns focus to where you were. Showing a region moves focus to the diff view. With reduced motion turned on in your system, nothing pulses or scrolls smoothly.
+- **Safe with untrusted runs.** The file is read the same careful way as everywhere else (regular file, at most 256 KB, `validateChanges` with unknown keys ignored); one that is refused (e.g. it has control or bidi characters) shows *Style details unavailable*. Selectors, values and texts are printed as escaped text, and only a colour rebuilt from its numbers ever reaches a `style` attribute. The dashboard finds the file from the snapshot's route and viewport next to its screenshot under `runs/` (also for runs recorded in Docker under `/app/storage`), never from a name stored in the database. The static demo renders the panel into its HTML (no JSON is published).
+
 #### Styles sidecars (`<name>.styles.json`)
 
 - **What is written.** Next to every screenshot, `visual-ci test` and `capture` write `<name>.styles.json` (e.g. `index-desktop.styles.json` next to `index-desktop.png`): for every visible element, its tag, a short selector, its box in page pixels, 40 computed CSS properties (layout, box model, colours, fonts) and its own text. Elements are recorded in document order, at most `explain.maxElements` of them, and a sidecar stays under 1 MB (texts are dropped first, from the end of the page, then elements; the file then says `"truncated": true`). Each sidecar records the SHA-256 of its screenshot, so it can never be paired with the wrong image. A screenshot whose file name is so long (over 243 bytes) that `.styles.json` would not fit has no sidecar.
@@ -769,6 +784,9 @@ The dashboard can be used with the keyboard alone and with a screen reader:
 | <kbd>a</kbd> | Approve the current snapshot (same as its **Approve & Update Baseline** button) |
 | <kbd>r</kbd> | Reject the current snapshot (same as its **Reject** button, including the confirmation) |
 | <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> | Side-by-side, slider or diff view of the current snapshot |
+| <kbd>w</kbd> | Go to the current snapshot's [What changed](#what-changed-panel) section |
+| <kbd>[</kbd> / <kbd>]</kbd> | Previous / next changed region, highlighted on the current snapshot's diff (wraps around) |
+| <kbd>Esc</kbd> | Clear the highlighted region (works even with single-key shortcuts off) |
 | <kbd>?</kbd> | Open the shortcuts help; <kbd>Esc</kbd> closes it |
 
 Clicking or tabbing into a card also makes it the current one. Shortcuts are ignored while you type in a field, with <kbd>Ctrl</kbd>/<kbd>Alt</kbd>/<kbd>Cmd</kbd> held, on key repeat and while a dialog is open. There is deliberately no shortcut for *Approve all pending*. Single-key shortcuts can conflict with screen readers and speech input (WCAG 2.1.4), so the help dialog has a switch to turn them off; the choice is saved in the browser's `localStorage` (if storage is blocked, the switch still works until reload). They work the same in the static demo, where approvals are simulated.
