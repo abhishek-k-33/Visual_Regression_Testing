@@ -3,7 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { execFile } from 'node:child_process';
+import { chromium } from 'playwright';
 import { verifyOutput, resolveLocalUrl, extractUrls, DEMO_RUNS } from '../scripts/build-static-demo.js';
 
 const SCRIPT = path.resolve('scripts/build-static-demo.js');
@@ -197,6 +199,66 @@ describe('static demo build (end to end)', () => {
     expect(checked).toBeGreaterThan(40);
     expect(verifyOutput(out, BASE)).toEqual([]);
   });
+
+  it('the regression page explains what changed, rendered into the HTML (no JSON shipped)', () => {
+    const regression = read('runs/demo-05-regression.html');
+    // One explained panel per DIFF snapshot (desktop and mobile)
+    expect(regression.match(/<section class="what-changed" id="snapshot-\d+-what-changed"/g)).toHaveLength(2);
+    expect(regression.match(/data-what-changed data-status="(explained|partial)"/g)).toHaveLength(2);
+    // The regressed page's bugs against the approved redesign: the heading colour and the button
+    expect(regression).toContain('<code class="wc-prop-name">color</code>');
+    expect(regression).toContain('<code class="wc-prop-name">background-color</code>');
+    expect(regression).toMatch(/class="wc-swatch" aria-hidden="true" style="background-color: rgb\(\d{1,3}, \d{1,3}, \d{1,3}\)"/);
+    expect(regression).toMatch(/class="btn-show-region" data-region="1"/);
+    expect(regression).toMatch(/<div class="region-overlay" aria-hidden="true">/);
+    expect(regression).toContain(`<script type="module" src="${BASE}/js/what-changed.js"></script>`);
+    expect(fs.existsSync(path.join(out, 'js', 'what-changed.js'))).toBe(true);
+    // Approved and matching runs have none
+    for (const id of ['demo-01-baseline', 'demo-02-pass', 'demo-03-redesign', 'demo-04-pass']) {
+      expect(read(`runs/${id}.html`), id).not.toContain('class="what-changed"');
+    }
+    expect(walk(out).filter((f) => /\.json$/i.test(f))).toEqual([]);
+    expect(verifyOutput(out, BASE)).toEqual([]);
+  });
+
+  it('"Show on diff" works on the static page, without any API call', async () => {
+    // A tiny static server for the built site under its base path, as GitHub Pages serves it.
+    const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png' };
+    const server = http.createServer((req, res) => {
+      let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      if (!p.startsWith(`${BASE}/`)) return res.writeHead(404).end();
+      p = p.slice(BASE.length);
+      if (!path.posix.extname(p)) p += '.html';
+      const file = path.join(out, ...p.split('/').filter((s) => s && s !== '..'));
+      if (!fs.existsSync(file)) return res.writeHead(404).end();
+      res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
+      return res.end(fs.readFileSync(file));
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      const requests = [];
+      const errors = [];
+      page.on('request', (r) => requests.push(new URL(r.url()).pathname));
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+      await page.goto(`http://127.0.0.1:${server.address().port}${BASE}/runs/demo-05-regression`, { waitUntil: 'load' });
+      const card = page.locator('.snapshot-card').first();
+      await card.getByRole('button', { name: 'Show on diff (region 1)' }).click();
+      expect(await card.getByRole('tab', { name: 'Diff Highlight' }).getAttribute('aria-selected')).toBe('true');
+      expect(await card.locator('.region-box.is-active').getAttribute('data-region')).toBe('1');
+      await page.keyboard.press(']');
+      expect(await card.locator('.region-box.is-active').getAttribute('data-region')).toBe('2');
+      await page.keyboard.press('Escape');
+      expect(await card.locator('.region-box.is-active').count()).toBe(0);
+      expect(requests.filter((p) => p.includes('/api/'))).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }, 60000);
 
   it('renders a history page per route and viewport, linked from every run page', () => {
     expect(walk(path.join(out, 'history')).sort()).toEqual(['index/desktop.html', 'index/mobile.html']);
