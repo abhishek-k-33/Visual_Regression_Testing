@@ -146,6 +146,7 @@ verify ──┬── npm ────┬── release
 - **npm** says *"visual-regression-ci@0.9.0 is already on npm: not publishing it again."*
 - **image** builds the Docker image and pushes `ghcr.io/abhishek-k-33/visual-ci:0.9.0`, `:0` and `:latest`.
 - **release** creates the GitHub release *v0.9.0* (with notes generated from the merged pull requests) and creates the tag `v0`.
+  Add the matching section of [CHANGELOG.md](CHANGELOG.md) (behaviour and limit changes) to the release notes by hand, then rename its *Unreleased* heading to the version.
 
 ### 8. Make the image public
 
