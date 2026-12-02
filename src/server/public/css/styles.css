@@ -132,6 +132,18 @@
   /* Page dimmed behind the "drop to import" hint */
   --overlay-backdrop: rgba(11, 16, 32, 0.82);
 
+  /* "What changed" (1.1.0): numbered region boxes over the diff image. The diff image
+     keeps its own (mostly light) colours in both themes, so the outline is dark with a
+     white halo that keeps it visible on any pixel; the same colours label the list. */
+  --region-outline: #1D4ED8;
+  --region-outline-active: #7C3AED;
+  --region-halo: #FFFFFF;
+  --region-fill-active: rgba(124, 58, 237, 0.14);
+  --region-label-bg: #1D4ED8;
+  --region-label-text: #FFFFFF;
+  --region-label-active-bg: #6D28D9;
+  --region-label-active-text: #FFFFFF;
+
   /* Typography */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
@@ -1594,6 +1606,17 @@ tbody tr:hover {
   --status-new-bg: rgba(12, 107, 133, 0.08);
   --status-new-border: rgba(12, 107, 133, 0.35);
   --overlay-backdrop: rgba(241, 245, 249, 0.88);
+
+  /* "What changed" region boxes: drawn on the diff image, which looks the same in both
+     themes, so they keep the dark theme's colours. */
+  --region-outline: #1D4ED8;
+  --region-outline-active: #7C3AED;
+  --region-halo: #FFFFFF;
+  --region-fill-active: rgba(124, 58, 237, 0.14);
+  --region-label-bg: #1D4ED8;
+  --region-label-text: #FFFFFF;
+  --region-label-active-bg: #6D28D9;
+  --region-label-active-text: #FFFFFF;
 }
 
 /* Theme toggle (navbar). Needs JS, so it stays hidden until the head script has run. */
@@ -2358,5 +2381,381 @@ kbd {
   .btn-import {
     min-height: 44px;
     justify-content: center;
+  }
+}
+
+/* ==========================================================================
+   What changed (1.1.0): the panel under each DIFF snapshot's views, and the
+   numbered region boxes over its diff image (what-changed.js)
+   ========================================================================== */
+
+.what-changed {
+  padding: 24px 28px 28px;
+  border-top: 1px solid var(--border-color);
+}
+
+/* Focused by the w shortcut: a ring only when the keyboard put it there */
+.what-changed:focus {
+  outline: none;
+}
+
+.what-changed:focus-visible {
+  outline: 2px solid var(--bright-cyan);
+  outline-offset: -4px;
+}
+
+.what-changed-header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 14px;
+}
+
+.what-changed-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.what-changed-summary {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.what-changed-message {
+  padding: 12px 14px;
+  background-color: var(--subtle-fill);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.what-changed-message + .wc-regions {
+  margin-top: 14px;
+}
+
+.wc-regions {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.wc-region {
+  min-width: 0;
+  padding: 14px 16px;
+  background-color: var(--bg-table);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wc-region.is-active {
+  border-color: var(--region-outline-active);
+  box-shadow: 0 0 0 1px var(--region-outline-active);
+}
+
+.wc-region-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-bottom: 10px;
+}
+
+/* The region's number, as on its box over the diff */
+.wc-region-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  background-color: var(--region-label-bg);
+  color: var(--region-label-text);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Not only another colour: a ring around the badge marks the highlighted region */
+.wc-region.is-active .wc-region-num {
+  background-color: var(--region-label-active-bg);
+  color: var(--region-label-active-text);
+  box-shadow: 0 0 0 2px var(--bg-table), 0 0 0 4px var(--region-outline-active);
+}
+
+.wc-region-title {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.wc-region-area {
+  margin-left: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+/* Same family as the Import / Inspect buttons (blue tint) */
+.btn-show-region {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-left: auto;
+  padding: 6px 12px;
+  background-color: var(--primary-tint-bg);
+  color: var(--primary-on-tint);
+  border: 1px solid var(--primary-tint-border);
+  border-radius: var(--radius-sm);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.btn-show-region:hover {
+  background-color: var(--primary-blue);
+  color: var(--on-accent);
+}
+
+.wc-changes {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wc-change {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.wc-change + .wc-change {
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.wc-change-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-bottom: 6px;
+}
+
+.wc-kind {
+  padding: 1px 6px;
+  background-color: var(--subtle-fill);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.wc-change code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.wc-change .wc-element {
+  min-width: 0;
+  font-size: 13px;
+  color: var(--bright-cyan);
+}
+
+.wc-element-none {
+  font-style: italic;
+}
+
+.wc-props {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.wc-prop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.wc-change .wc-prop-name {
+  min-width: 9em;
+  color: var(--text-secondary);
+}
+
+.wc-values,
+.wc-value {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Decorative: the value is printed next to it */
+.wc-swatch {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--control-border);
+  border-radius: 3px;
+}
+
+.wc-arrow {
+  color: var(--text-muted);
+}
+
+.wc-detail {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+
+.wc-detail q {
+  color: var(--text-primary);
+}
+
+.wc-more,
+.wc-prop-more {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wc-notes {
+  margin-top: 14px;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* Region boxes over the diff image: positioned in % of the image's own box (.diff-stage),
+   so they scale with it and scroll with it inside the frame. */
+.diff-stage {
+  position: relative;
+}
+
+.region-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.region-box {
+  position: absolute;
+  min-width: 4px;
+  min-height: 4px;
+  border: 2px solid var(--region-outline);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--region-halo), inset 0 0 0 1px var(--region-halo);
+  scroll-margin: 48px;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.region-box-label {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  min-width: 18px;
+  padding: 0 4px;
+  background-color: var(--region-label-bg);
+  color: var(--region-label-text);
+  border-radius: 0 0 3px 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* One region highlighted: the others step back */
+.region-overlay.has-active .region-box:not(.is-active) {
+  opacity: 0.45;
+}
+
+.region-box.is-active {
+  z-index: 1;
+  border-width: 3px;
+  border-color: var(--region-outline-active);
+  background-color: var(--region-fill-active);
+  animation: region-pulse 0.7s ease-out 1;
+}
+
+.region-box.is-active .region-box-label {
+  background-color: var(--region-label-active-bg);
+  color: var(--region-label-active-text);
+}
+
+@keyframes region-pulse {
+  from {
+    box-shadow: 0 0 0 1px var(--region-halo), inset 0 0 0 1px var(--region-halo), 0 0 0 10px var(--region-fill-active);
+  }
+  to {
+    box-shadow: 0 0 0 1px var(--region-halo), inset 0 0 0 1px var(--region-halo), 0 0 0 0 var(--region-fill-active);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .region-box,
+  .wc-region {
+    transition: none;
+  }
+  .region-box.is-active {
+    animation: none;
+  }
+}
+
+/* Phones: everything stacks, the button is a full-width 44px tap target */
+@media (max-width: 680px) {
+  .what-changed {
+    padding: 18px 14px 20px;
+  }
+  .wc-region {
+    padding: 12px;
+  }
+  .wc-region-head {
+    align-items: flex-start;
+  }
+  .wc-region-title {
+    flex: 1 1 0;
+  }
+  .wc-region-area {
+    display: block;
+    margin-left: 0;
+  }
+  .btn-show-region {
+    width: 100%;
+    margin-left: 0;
+    font-size: 13px;
+  }
+  .wc-change .wc-prop-name {
+    min-width: 0;
+  }
+  /* The diff image is scaled down a lot here: keep the numbers from hiding the boxes */
+  .region-box-label {
+    min-width: 14px;
+    padding: 0 3px;
+    font-size: 10px;
+    line-height: 13px;
   }
 }

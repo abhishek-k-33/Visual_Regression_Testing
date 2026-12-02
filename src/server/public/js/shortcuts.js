@@ -6,6 +6,10 @@
  *   a       approve the current card (same as clicking its Approve button)
  *   r       reject the current card (same as its Reject button, so it still asks to confirm)
  *   1 2 3   side-by-side, slider or diff view of the current card
+ *   w       go to the current card's "What changed" section
+ *   [ / ]   previous / next changed region of the current card, highlighted on its diff
+ *           (also typed with AltGr or Alt); , / . do the same on any keyboard layout
+ *           (what-changed.js; Esc clears the highlight, even with shortcuts off)
  *   ?       help dialog (native <dialog>; Esc closes it)
  *
  * Keys are ignored while typing in a field, with Ctrl/Meta/Alt held, on auto-repeat and while
@@ -19,6 +23,7 @@
  * Loaded as a module (deferred), so the DOM is already parsed when this runs.
  */
 import { announce } from './common.js';
+import { focusPanel, stepRegion } from './what-changed.js';
 
 const STORAGE_KEY = 'vrt:shortcuts-enabled';
 const PENDING_STATUSES = ['DIFF', 'MISSING_BASELINE'];
@@ -159,6 +164,19 @@ function showView(key) {
   announce(`${tab.textContent.trim()} view.`);
 }
 
+function whatChanged(card) {
+  if (focusPanel(card)) announce(`What changed for ${label(card)}.`);
+  else announce(`No "What changed" details for ${label(card)}.`);
+}
+
+function region(step) {
+  const card = requireCurrent();
+  if (!card) return;
+  const result = stepRegion(card, step);
+  if (result === 'no-panel') announce(`No "What changed" details for ${label(card)}.`);
+  else if (result === 'no-regions') announce(`No changed regions to show for ${label(card)}.`);
+}
+
 // ─── Help dialog ────────────────────────────────────────────────────────────
 
 let returnFocusTo = null;
@@ -205,7 +223,10 @@ function isTyping(target) {
 
 document.addEventListener('keydown', (e) => {
   if (!enabled || e.defaultPrevented || e.repeat || e.isComposing) return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // [ and ] are typed with AltGr (Ctrl+Alt) or Option/Alt on many layouts (German, French
+  // Mac...): accept them with those held, never with Meta (the browser's own shortcuts).
+  const isRegionKey = e.key === '[' || e.key === ']';
+  if (e.metaKey || ((e.ctrlKey || e.altKey) && !isRegionKey)) return;
   if (document.querySelector('dialog[open]')) return; // Esc there is the dialog's own
   if (isTyping(e.target)) return;
 
@@ -214,6 +235,11 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'a') clickAction('.btn-approve', 'approve');
   else if (e.key === 'r') clickAction('.btn-reject', 'reject');
   else if (Object.hasOwn(VIEW_KEYS, e.key)) showView(VIEW_KEYS[e.key]);
+  else if (e.key === 'w') {
+    const card = requireCurrent();
+    if (card) whatChanged(card);
+  } else if (e.key === ']' || e.key === '.') region(1);
+  else if (e.key === '[' || e.key === ',') region(-1);
   else if (e.key === '?') openHelp();
   else return;
   e.preventDefault();
