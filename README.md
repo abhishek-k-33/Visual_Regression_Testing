@@ -1125,11 +1125,11 @@ node tests/verify-phase-5.js
  ✓ tests/reporter.test.js (19 tests)
  ✓ tests/a11y-axe.test.js (18 tests)
  ✓ tests/keyboard-ui.test.js (20 tests)
- ✓ tests/what-changed-ui.test.js (9 tests)
- ✓ tests/what-changed.test.js (47 tests)
+ ✓ tests/what-changed-ui.test.js (12 tests)
+ ✓ tests/what-changed.test.js (48 tests)
 
  Test Files  57 passed (57)
-      Tests  1603 passed (1603)
+      Tests  1607 passed (1607)
 ```
 
 ---
