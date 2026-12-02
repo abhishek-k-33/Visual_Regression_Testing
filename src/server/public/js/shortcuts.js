@@ -8,6 +8,7 @@
  *   1 2 3   side-by-side, slider or diff view of the current card
  *   w       go to the current card's "What changed" section
  *   [ / ]   previous / next changed region of the current card, highlighted on its diff
+ *           (also typed with AltGr or Alt); , / . do the same on any keyboard layout
  *           (what-changed.js; Esc clears the highlight, even with shortcuts off)
  *   ?       help dialog (native <dialog>; Esc closes it)
  *
@@ -222,7 +223,10 @@ function isTyping(target) {
 
 document.addEventListener('keydown', (e) => {
   if (!enabled || e.defaultPrevented || e.repeat || e.isComposing) return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // [ and ] are typed with AltGr (Ctrl+Alt) or Option/Alt on many layouts (German, French
+  // Mac...): accept them with those held, never with Meta (the browser's own shortcuts).
+  const isRegionKey = e.key === '[' || e.key === ']';
+  if (e.metaKey || ((e.ctrlKey || e.altKey) && !isRegionKey)) return;
   if (document.querySelector('dialog[open]')) return; // Esc there is the dialog's own
   if (isTyping(e.target)) return;
 
@@ -234,8 +238,8 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'w') {
     const card = requireCurrent();
     if (card) whatChanged(card);
-  } else if (e.key === ']') region(1);
-  else if (e.key === '[') region(-1);
+  } else if (e.key === ']' || e.key === '.') region(1);
+  else if (e.key === '[' || e.key === ',') region(-1);
   else if (e.key === '?') openHelp();
   else return;
   e.preventDefault();

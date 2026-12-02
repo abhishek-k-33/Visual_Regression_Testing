@@ -130,13 +130,14 @@ document.addEventListener('click', (e) => {
   showRegion(card, Number(btn.dataset.region), { returnTo: btn });
 });
 
-// Esc clears a highlight (not a character key, so it works with single-key shortcuts off).
-// The card holding focus first, then the current card, then any card with a highlight.
+// Esc clears a highlight (not a character key, so it works with single-key shortcuts off),
+// but only while focus is in the highlighted card's "What changed" section or diff view:
+// anywhere else Esc is left to whatever else uses it.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented || active.size === 0) return;
   if (document.querySelector('dialog[open]')) return; // Esc there closes the dialog
-  const focused = document.activeElement instanceof Element ? document.activeElement.closest('.snapshot-card') : null;
-  const candidates = [focused, document.querySelector('.snapshot-card.is-current'), ...active.keys()];
-  const card = candidates.find((c) => c && active.has(c));
-  if (card && clearRegion(card)) e.preventDefault();
+  const focused = document.activeElement instanceof Element ? document.activeElement : null;
+  const card = focused?.closest('.snapshot-card');
+  if (!card || !active.has(card) || !focused.closest('[data-what-changed], [data-panel="diff"]')) return;
+  if (clearRegion(card)) e.preventDefault();
 });
