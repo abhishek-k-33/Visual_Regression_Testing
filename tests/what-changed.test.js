@@ -342,3 +342,54 @@ describe('server-rendered panel (run-detail.ejs)', () => {
     expect(html).toContain('Style details unavailable: ');
   });
 });
+
+describe('unknown keys in changes.json are kept in the file but never shown', () => {
+  const MARKER = 'UNKNOWN-KEY-MARKER-7f3a';
+
+  /** explainedDoc() with the marker in an unknown key at every level of the document. */
+  function docWithMarkers() {
+    const doc = explainedDoc();
+    doc.extra = MARKER;
+    doc.image.extra = MARKER;
+    doc.page_height_change.extra = MARKER;
+    for (const region of doc.regions) {
+      region.extra = MARKER;
+      for (const change of region.changes) {
+        change.extra = MARKER;
+        for (const p of change.props) p.extra = MARKER;
+        for (const key of ['text', 'box', 'move', 'cause']) if (change[key]) change[key].extra = MARKER;
+      }
+    }
+    return doc;
+  }
+
+  it('the model copies only the known fields (nothing of the raw document passes through)', () => {
+    const snap = seed({ changes: docWithMarkers() });
+    expect(snap.whatChanged.status).toBe('explained');
+    expect(JSON.stringify(snap.whatChanged)).not.toContain(MARKER);
+    expect(JSON.stringify(snap.whatChangedPanel)).not.toContain(MARKER);
+    // Still the same document otherwise
+    expect(snap.whatChanged.doc).toEqual(explainedDoc());
+  });
+
+  it('never appears in /runs/:id, /api/runs/:id or the static page', async () => {
+    const { startUiServer } = await import('./helpers/ui-fixture.js');
+    const ui = await startUiServer();
+    try {
+      ui.createReviewRun('ui-marker');
+      writeChangesNextTo(path.join(ui.storageRoot, 'runs', 'ui-marker', 'index-desktop.png'), docWithMarkers());
+      const page = await (await fetch(`${ui.baseUrl}/runs/ui-marker`)).text();
+      expect(page).toContain('class="what-changed"');
+      expect(page).not.toContain(MARKER);
+      const api = await fetch(`${ui.baseUrl}/api/runs/ui-marker`);
+      expect(api.status).toBe(200);
+      expect(await api.text()).not.toContain(MARKER);
+      const model = runDetailModel({ db: ui.db, runId: 'ui-marker', storageRoot: ui.storageRoot });
+      const html = await ui.renderStatic('run-detail', model);
+      expect(html).toContain('class="what-changed"');
+      expect(html).not.toContain(MARKER);
+    } finally {
+      await ui.close();
+    }
+  }, 30000);
+});
