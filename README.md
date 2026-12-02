@@ -269,7 +269,7 @@ npx visual-ci serve                                       # review the results o
 
 > **Versions:** visual-ci follows semantic versioning from 1.0.0: a 1.x release never removes or changes an option, an output or the `--json` schema in a breaking way. Pin the exact version (`npm i -D -E visual-regression-ci`) if you want no surprises at all.
 
-`npx visual-ci ...` runs the copy installed in your project. In `package.json` scripts, plain `visual-ci ...` works too. Where visual-ci is **not** installed, use the exact version, e.g. `npx -y visual-regression-ci@1.0.0 import ...` (that is what the pull request comment and the CLI's hints print): a bare `npx visual-ci` there would download whatever version is the newest on npm.
+`npx visual-ci ...` runs the copy installed in your project. In `package.json` scripts, plain `visual-ci ...` works too. Where visual-ci is **not** installed, use the exact version, e.g. `npx -y visual-regression-ci@1.1.0 import ...` (that is what the pull request comment and the CLI's hints print): a bare `npx visual-ci` there would download whatever version is the newest on npm.
 
 **The run database needs better-sqlite3**, a native module with prebuilt binaries for Linux (glibc and musl), macOS and Windows on x64 and arm64. If it can't be loaded (another platform, or a broken install), `visual-ci test` still runs and keeps its exit code: it warns once that the run won't appear in the dashboard, and `run.json` and the `--json` result are written as usual. `serve` and `import` need the database and exit with `2`, saying how to fix it: reinstall on a supported platform, or build it from source with `npm run build-release` inside `node_modules/better-sqlite3` (needs Python, make and a C++ compiler). `capture`, `install-browsers`, `--help` and `--version` don't load it (nor Playwright, except `capture`).
 
@@ -402,7 +402,7 @@ Schema `visual-ci-result`, version `1`. Future versions only add fields; existin
 {
   "schema": "visual-ci-result",
   "version": 1,
-  "tool": { "name": "visual-ci", "version": "1.0.0" },
+  "tool": { "name": "visual-ci", "version": "1.1.0" },
   "command": "test",
   "status": "failed",
   "exit_code": 1,
@@ -542,7 +542,7 @@ When the visual check fails in GitHub Actions, review it in your own dashboard i
      ```bash
      node src/cli/index.js import ~/Downloads/visual-regression-diffs.zip
      # or, without a checkout or an install (visual-ci from npm, at the version that ran in CI):
-     npx -y visual-regression-ci@1.0.0 import ~/Downloads/visual-regression-diffs.zip
+     npx -y visual-regression-ci@1.1.0 import ~/Downloads/visual-regression-diffs.zip
      ```
      `-y` skips npx's "Ok to proceed?" question; the exact version (`@0.9.0`) makes npx run that release rather than whatever is newest (the first run downloads it and its dependencies). The pull request comment prints this command with the version the action used.
      It prints each imported run with its dashboard link, e.g. `http://localhost:4000/runs/run_1732440000000` (using `PORT` if you set it), and the command that opens the dashboard, written for how you ran the import (`npx visual-ci serve` when visual-ci is installed in the project, the same `npx -y visual-regression-ci@<version>` command when run through npx, `node src/cli/index.js serve` in a checkout).
@@ -814,7 +814,7 @@ The repository is also a GitHub Action (`action.yml`). It runs `visual-ci test` 
           wait-on: http://127.0.0.1:3000/
 ```
 
-> **Which version:** `@v1` is the newest 1.x release (it moves with each 1.x release: 1.0.0, 1.0.1, 1.1.0, ...), so you get fixes and new features but no breaking changes. (`@v0` still points at the last 0.x release, 0.9.1.) A full commit SHA (`@<40-character sha>`) pins the action's own code; an exact tag (`abhishek-k-33/Visual_Regression_Testing@v1.0.0`) pins it as long as nobody moves the tag. Neither pins the Docker image the action pulls: a tag in the registry can be pointed at another image. That is why the action checks the image before it runs it (see below), and why `image: build` exists, which always builds the image from the pinned code instead. `@main` runs the newest, unreleased code.
+> **Which version:** `@v1` is the newest 1.x release (it moves with each 1.x release: 1.0.0, 1.0.1, 1.1.0, ...), so you get fixes and new features but no breaking changes. (`@v0` still points at the last 0.x release, 0.9.1.) A full commit SHA (`@<40-character sha>`) pins the action's own code; an exact tag (`abhishek-k-33/Visual_Regression_Testing@v1.1.0`) pins it as long as nobody moves the tag. Neither pins the Docker image the action pulls: a tag in the registry can be pointed at another image. That is why the action checks the image before it runs it (see below), and why `image: build` exists, which always builds the image from the pinned code instead. `@main` runs the newest, unreleased code.
 >
 > **Faster from a release:** used as `@v1` (or an exact tag), the action pulls the published image `ghcr.io/abhishek-k-33/visual-ci:<version>` instead of building it, which saves about 45 s per job. It takes the image only if (1) it was built from exactly the same files as the action (a source hash in the image's label), so `@main` or a commit after a release builds its own image, as does `uses: ./` in this repository, and (2) its **build provenance attestation** verifies: `gh attestation verify` must show that this repository's `release.yml` built it from the tag `v<version>`. It then pulls and runs that exact digest (`ghcr.io/abhishek-k-33/visual-ci@sha256:...`), so the image checked is the image run. If any check fails (or `gh` is missing), it builds, and a notice says why. `image: build` always builds.
 >
@@ -918,7 +918,7 @@ All paths are absolute paths on the runner. The outputs are set even when the jo
 
 In every mode only the folder of **this** run is uploaded (`<storage>/runs/<run-id>`), and only if the result names it, it really lies inside the workspace (also once symlinks are resolved), it contains no symlinks, and it holds at least one file. Never the whole `storage/`. When the run stopped before its first screenshot (invalid config, image build failed, the first page could not load) there is nothing to upload, and the `artifact-*` outputs stay empty.
 
-**Which artifacts can be imported:** a run that finished comparing (exit `0` or `1`) has `run.json` at the root of the zip, so the downloaded artifact imports as is: `npx -y visual-regression-ci@1.0.0 import visual-regression-diffs.zip` (or `node src/cli/index.js import ...` from a checkout) or **Import CI run** in the dashboard (see [Review a CI Run Locally](#6-review-a-ci-run-locally-dashboard-upload-or-visual-ci-import)). An artifact from an **error run (exit `2`)** holds only the raw screenshots taken before the error, for debugging: it has no `run.json` and is **not importable** (the import refuses partial runs on purpose).
+**Which artifacts can be imported:** a run that finished comparing (exit `0` or `1`) has `run.json` at the root of the zip, so the downloaded artifact imports as is: `npx -y visual-regression-ci@1.1.0 import visual-regression-diffs.zip` (or `node src/cli/index.js import ...` from a checkout) or **Import CI run** in the dashboard (see [Review a CI Run Locally](#6-review-a-ci-run-locally-dashboard-upload-or-visual-ci-import)). An artifact from an **error run (exit `2`)** holds only the raw screenshots taken before the error, for debugging: it has no `run.json` and is **not importable** (the import refuses partial runs on purpose).
 
 ### Pull request comment
 
@@ -938,7 +938,7 @@ On `pull_request` events the action keeps **one comment** on the pull request wi
 > Review it in your local dashboard:
 >
 > ```sh
-> gh run download 4242 -R owner/repo -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-regression-ci@1.0.0 import vrt-4242
+> gh run download 4242 -R owner/repo -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-regression-ci@1.1.0 import vrt-4242
 > ```
 >
 > <sub>visual-ci · commit `0637412` · updated 2026-11-26 10:41 UTC</sub>
@@ -984,11 +984,11 @@ On `pull_request` events the action keeps **one comment** on the pull request wi
 
 Baselines are PNGs in `<working-directory>/storage/baselines/` (or your `storageDir`), committed to git. They must be rendered by **the same Docker image** the action uses, or fonts and anti-aliasing will differ. Two ways to create or update them:
 
-- **Locally, with the image:** pull the published image of the version your workflow uses (or build it from this repository: `docker build -t visual-ci https://github.com/abhishek-k-33/Visual_Regression_Testing.git#v1.0.0`) and run it against your app from your project folder:
+- **Locally, with the image:** pull the published image of the version your workflow uses (or build it from this repository: `docker build -t visual-ci https://github.com/abhishek-k-33/Visual_Regression_Testing.git#v1.1.0`) and run it against your app from your project folder:
   ```bash
-  docker pull ghcr.io/abhishek-k-33/visual-ci:1.0.0
+  docker pull ghcr.io/abhishek-k-33/visual-ci:1.1.0
   docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$PWD:/work" -w /work ghcr.io/abhishek-k-33/visual-ci:1.0.0 \
+    -v "$PWD:/work" -w /work ghcr.io/abhishek-k-33/visual-ci:1.1.0 \
     node /app/src/cli/index.js test --update-baselines -u http://127.0.0.1:3000
   git add storage/baselines && git commit -m "test: update visual baselines"
   ```

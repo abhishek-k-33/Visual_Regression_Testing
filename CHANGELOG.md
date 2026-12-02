@@ -3,11 +3,16 @@
 Notes for the release notes of each version. Not part of the npm package (`files` in
 `package.json` leaves it out, like RELEASING.md). Versions follow semver.
 
-## Unreleased (1.1.0)
+## 1.1.0 (2026-12-02)
 
 ### "What changed"
 - Styles sidecars (`<name>.styles.json`) next to every screenshot and baseline, and
   `<name>.changes.json` for every failing snapshot (see "What changed" in the README).
+- On by default (`explain.enabled`, time limit `explain.timeoutMs`, 5000 ms). With it off,
+  nothing new is written and the output is the same as 1.0.0.
+- Dashboard: a "What changed" panel on the run page lists each changed area in plain words,
+  with numbered boxes over the diff image. Move between areas with `[` / `]` or `,` / `.`.
+  Works in both themes, on phones and on the static Pages demo.
 
 ### Import (`visual-ci import` and the dashboard upload)
 - Runs now bring their styles sidecars and `changes.json` along, byte for byte. Each listed
