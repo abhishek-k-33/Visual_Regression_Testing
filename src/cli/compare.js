@@ -164,6 +164,14 @@ export function compareSnapshot(snapshot, options) {
   // No baseline yet: either adopt the current screenshot (local first run) or,
   // in strict mode, fail so CI can never "pass" by comparing a page to itself.
   if (!fs.existsSync(baselinePath)) {
+    // Nothing is compared, so there is no per-run baseline copy: a sidecar of one left by
+    // an earlier run with the same id would describe a baseline this run never saw.
+    try {
+      const staleCopyStyles = stylesPathFor(baselineSnapshotPath);
+      if (fitsFileName(staleCopyStyles)) removeIfExists(staleCopyStyles);
+    } catch {
+      // best effort, like changes.json above; the importer ignores unlisted sidecars anyway
+    }
     const createBaseline = options.createMissingBaselines !== false;
     const currentSha256 = createBaseline ? sha256(fs.readFileSync(currentPath)) : null;
     let promotedStyles = null;

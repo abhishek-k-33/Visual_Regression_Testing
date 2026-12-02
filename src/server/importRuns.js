@@ -4,11 +4,12 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import yauzl from 'yauzl';
-import { getSnapshotFilename } from '../cli/naming.js';
+import { getSnapshotFilename, snapshotFiles } from '../cli/naming.js';
 import { MANIFEST_FILENAME, MANIFEST_SCHEMA, MANIFEST_VERSION, toSqliteTimestamp } from '../cli/manifest.js';
 import { createSnapshot, createTestRun, getTestRunById, recalculateRunStatus } from './db.js';
 import { isInside } from './paths.js';
 import { UNSAFE_CHARS, sanitizeForDisplay } from '../shared/text.js';
+import { CHANGES_LIMITS, STYLES_LIMITS, SchemaError, validateChanges, validateStyles } from '../shared/schemas.js';
 
 /**
  * Imports test runs recorded elsewhere (typically the `visual-regression-diffs` artifact
@@ -25,14 +26,24 @@ import { UNSAFE_CHARS, sanitizeForDisplay } from '../shared/text.js';
  *       missing/forged images, hashes that don't match)
  * Anything else (disk full, database error) is rethrown unchanged.
  *
- * Trust model: the archive is untrusted. Only run.json and *.png files are extracted,
- * into a private staging folder, never following symlinks; sizes are counted while
- * streaming, not taken from headers. File names are re-derived from each snapshot's
- * route and viewport (never taken from the manifest), every referenced image must be a
- * PNG of bounded size whose SHA-256 matches the manifest, and nothing is ever written
- * to baselines/. The CI-recorded baseline hash is kept verbatim, so approving an
- * imported snapshot only works while the local baseline is exactly the one CI compared
- * against (see approveSnapshots in db.js).
+ * Trust model: the archive is untrusted. Only run.json, *.png and the "what changed"
+ * files (*.styles.json sidecars and *.changes.json, since 1.1.0) are extracted, into a
+ * private staging folder, never following symlinks; sizes are counted while streaming,
+ * not taken from headers. File names are re-derived from each snapshot's route and
+ * viewport (never taken from the manifest), every referenced image must be a PNG of
+ * bounded size whose SHA-256 matches the manifest, and nothing is ever written to
+ * baselines/. The CI-recorded baseline hash is kept verbatim, so approving an imported
+ * snapshot only works while the local baseline is exactly the one CI compared against
+ * (see approveSnapshots in db.js).
+ *
+ * Sidecars are only hashed while unpacking (with their own size caps and total budget).
+ * Only those a run.json lists, under their derived names and with matching hashes, are
+ * then parsed (verifySidecars): the raw JSON's shape is bounded first (depth, keys per
+ * object, tokens), then it must be UTF-8 JSON that its validator accepts (lenient for
+ * changes.json, so a later v1 may add keys), with no control or bidi character in any
+ * string or key, and a styles sidecar must describe its very PNG (png_sha256). Unlisted
+ * sidecars are ignored like unlisted PNGs (with a warning). Listed ones are imported byte
+ * for byte, next to their PNGs, where the dashboard and approval find them by name.
  *
  * All or nothing per call: if any run in the input is invalid, nothing is imported.
  *
@@ -45,13 +56,21 @@ import { UNSAFE_CHARS, sanitizeForDisplay } from '../shared/text.js';
  */
 
 export const IMPORT_LIMITS = Object.freeze({
-  // Files staged (run.json and PNGs): what an import really has to handle. Since 1.1.0 a
-  // run folder also holds styles sidecars, which are not staged and don't count here.
-  maxEntries: 2000,
+  // Files staged (run.json, PNGs and, since 1.1.0, sidecars): what an import really has to
+  // handle. One run of maxSnapshots failing snapshots with every file is 1000 x 6 + 1.
+  maxEntries: 6001,
   maxArchiveEntries: 20000, // every archive entry / directory entry visited (zip-bomb guard)
   maxFileBytes: 50 * 1024 * 1024, // per extracted image
-  maxTotalBytes: 500 * 1024 * 1024, // all extracted files together
-  maxManifestBytes: 1024 * 1024, // per run.json
+  maxStylesBytes: STYLES_LIMITS.maxReadBytes, // per *.styles.json (what any reader parses)
+  maxChangesBytes: CHANGES_LIMITS.maxBytes, // per *.changes.json
+  // All sidecars together: their own budget, so maxTotalBytes (run.json + PNGs) means
+  // exactly what it meant before 1.1.0. Only listed sidecars are ever parsed, each one
+  // at most maxStylesBytes, so this also bounds the parsing work of one import.
+  maxSidecarTotalBytes: 512 * 1024 * 1024,
+  maxTotalBytes: 500 * 1024 * 1024, // run.json and PNG files together (sidecars: maxSidecarTotalBytes)
+  // per run.json: one of maxSnapshots snapshots with the 1.1.0 sidecar fields is about
+  // 1.2-1.5 MB (file names, so routes, are capped at 255 bytes: at most about 3 MB)
+  maxManifestBytes: 4 * 1024 * 1024,
   maxSnapshots: 1000, // per run
   maxImageWidth: 16384,
   maxImageHeight: 65536
@@ -100,7 +119,10 @@ function show(value) {
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;
 }
 
-const mb = (bytes) => `${Math.round(bytes / (1024 * 1024))} MB`;
+/** "50 MB", "256 KB" */
+const formatSize = (bytes) => (bytes >= 1024 * 1024
+  ? `${Math.round(bytes / (1024 * 1024))} MB`
+  : `${Math.round(bytes / 1024)} KB`);
 const PNG_HEADER_BYTES = 24; // signature + IHDR length/type + width + height
 
 function pathExists(p) {
@@ -115,13 +137,140 @@ function pathExists(p) {
 
 // ─── Staging: extract / copy only what an import can use ─────────────────────
 
-/** 'manifest' for run.json, 'png' for images, null for anything the import ignores. */
+/**
+ * 'manifest' for run.json, 'png' for images, 'styles' / 'changes' for the sidecars
+ * (<name>.styles.json, <name>.changes.json), null for anything the import ignores.
+ */
 function classify(parts) {
   const name = parts[parts.length - 1];
   if (name === MANIFEST_FILENAME && parts.length <= MAX_MANIFEST_DEPTH) return 'manifest';
-  if (name.endsWith('.png') && parts.length <= MAX_FILE_DEPTH) return 'png';
+  if (parts.length > MAX_FILE_DEPTH) return null;
+  if (name.endsWith('.png')) return 'png';
+  if (name.endsWith('.styles.json')) return 'styles';
+  if (name.endsWith('.changes.json')) return 'changes';
   return null;
 }
+
+const SIDECAR_KINDS = Object.freeze({
+  styles: { label: 'styles sidecar', validate: (doc) => validateStyles(doc) },
+  // Lenient, as every reader: a later v1 writer may add keys.
+  changes: { label: 'changes file', validate: (doc) => validateChanges(doc, { strict: false }) }
+});
+
+/** What a file of this kind may weigh, and how a message names it. */
+function sizeLimit(kind, limits) {
+  switch (kind) {
+    case 'manifest': return { max: limits.maxManifestBytes, what: 'run.json' };
+    case 'styles': return { max: limits.maxStylesBytes, what: 'a styles sidecar' };
+    case 'changes': return { max: limits.maxChangesBytes, what: 'a changes file' };
+    default: return { max: limits.maxFileBytes, what: 'an image' };
+  }
+}
+
+/**
+ * Shape limits checked on the raw bytes before JSON.parse, so a hostile file can't make
+ * parsing and checking it expensive: what visual-ci writes is about 5 levels deep, has
+ * objects of at most about 12 keys, and stays far below the token count (a sidecar is at
+ * most 1 MB, and its elements and styles rows are capped; see STYLES_LIMITS).
+ * Tokens are the structural characters { [ , : outside strings.
+ */
+export const SIDECAR_JSON_LIMITS = Object.freeze({ maxDepth: 64, maxKeys: 64, maxTokens: 300_000 });
+
+/** null when the JSON text's shape is within SIDECAR_JSON_LIMITS, else why not. */
+function jsonShapeProblem(bytes, { maxDepth, maxKeys, maxTokens } = SIDECAR_JSON_LIMITS) {
+  const keys = new Int32Array(maxDepth + 1);
+  const isObject = new Uint8Array(maxDepth + 1);
+  let depth = 0;
+  let tokens = 0;
+  let inString = false;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (inString) {
+      if (b === 0x5c) i++; // backslash: skip the escaped character
+      else if (b === 0x22) inString = false;
+      continue;
+    }
+    switch (b) {
+      case 0x22: inString = true; break; // "
+      case 0x7b: case 0x5b: // { [
+        if (++depth > maxDepth) return `it is nested more than ${maxDepth} levels deep`;
+        isObject[depth] = b === 0x7b ? 1 : 0;
+        keys[depth] = 0;
+        if (++tokens > maxTokens) return `it has more than ${maxTokens} values`;
+        break;
+      case 0x7d: case 0x5d: // } ]
+        if (depth > 0) depth--;
+        break;
+      case 0x3a: // :
+        if (isObject[depth] && ++keys[depth] > maxKeys) return `it has an object with more than ${maxKeys} keys`;
+        if (++tokens > maxTokens) return `it has more than ${maxTokens} values`;
+        break;
+      case 0x2c: // ,
+        if (++tokens > maxTokens) return `it has more than ${maxTokens} values`;
+        break;
+      default:
+    }
+  }
+  return null;
+}
+
+/**
+ * True when any string or key anywhere in a parsed JSON value has an unsafe character.
+ * The validators check every string they know; keys they ignore must be harmless too.
+ * Bounded by SIDECAR_JSON_LIMITS (checked first).
+ */
+function hasUnsafeString(root) {
+  const stack = [root];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    if (typeof v === 'string') {
+      if (UNSAFE_CHARS.test(v)) return true;
+    } else if (Array.isArray(v)) {
+      for (const item of v) stack.push(item);
+    } else if (v !== null && typeof v === 'object') {
+      for (const key of Object.keys(v)) {
+        if (UNSAFE_CHARS.test(key)) return true;
+        stack.push(v[key]);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Checks a listed sidecar's bytes (within its size cap, hash already verified): shape,
+ * UTF-8, JSON, validator, unsafe characters.
+ *
+ * @returns {{ ok: true, pngSha256: string|null } | { ok: false, reason: string }}
+ */
+function checkSidecar(kind, bytes) {
+  const bad = (reason) => ({ ok: false, reason });
+  const shape = jsonShapeProblem(bytes);
+  if (shape) return bad(shape);
+  let text;
+  try {
+    // fatal: invalid UTF-8 is refused, not patched up; ignoreBOM: a BOM stays and fails JSON.parse.
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return bad('not UTF-8 text');
+  }
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch {
+    return bad('not valid JSON'); // V8's message would quote the input
+  }
+  try {
+    SIDECAR_KINDS[kind].validate(doc);
+  } catch (err) {
+    if (!(err instanceof SchemaError)) throw err;
+    return bad(sanitizeForDisplay(err.message).slice(0, 200));
+  }
+  if (hasUnsafeString(doc)) return bad('a string in it contains a control or invisible formatting character');
+  return { ok: true, pngSha256: kind === 'styles' ? doc.png_sha256 : null };
+}
+
+const yieldToEventLoop = () => new Promise((resolve) => { setImmediate(resolve); });
 
 /**
  * Splits an archive entry name into path segments, refusing anything that could escape
@@ -140,16 +289,42 @@ function entrySegments(name) {
   return parts;
 }
 
+/** Thrown inside the staging stream when one sidecar passes its own size cap. */
+class SidecarTooLarge extends Error {}
+
+/**
+ * Records a sidecar over its size cap without keeping its content: it only matters if a
+ * run.json lists it (then 413, see validateManifest); otherwise it is ignored like any
+ * unlisted sidecar. An empty placeholder keeps the name taken, so a duplicate entry is
+ * still caught.
+ */
+function recordOversizeSidecar(dest, label, kind, state) {
+  if (!isInside(dest, state.filesDir)) throw badInput(`Unsafe file name: ${show(label)}.`);
+  try {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, '', { flag: 'wx' });
+  } catch (err) {
+    if (['EEXIST', 'ENOTDIR', 'EISDIR'].includes(err.code)) {
+      throw badInput(`The input contains ${show(label)} more than once (or as both a file and a folder). Nothing was imported.`);
+    }
+    throw err;
+  }
+  state.files.set(label, { kind, oversize: true });
+}
+
 /**
  * Streams `source` into a new file at staging/<parts>, counting the bytes that actually
- * arrive (the per-file and the overall limit), and records it in `state`.
+ * arrive (the per-file and the overall limits), and records it in `state`. Sidecars are
+ * only hashed here, never parsed: their content is checked later, and only when a
+ * run.json lists them (verifySidecars).
  */
 async function stageFile(source, parts, kind, state) {
   countStaged(state);
   const dest = path.join(state.filesDir, ...parts);
   if (!isInside(dest, state.filesDir)) throw badInput(`Unsafe file name: ${show(parts.join('/'))}.`);
-  const maxBytes = kind === 'manifest' ? state.limits.maxManifestBytes : state.limits.maxFileBytes;
+  const { max: maxBytes, what } = sizeLimit(kind, state.limits);
   const label = parts.join('/');
+  const sidecar = kind in SIDECAR_KINDS;
   let written = 0;
   // Hash and keep the first bytes while streaming, so validation never re-reads the file.
   const hash = crypto.createHash('sha256');
@@ -161,12 +336,20 @@ async function stageFile(source, parts, kind, state) {
       if (header.length < PNG_HEADER_BYTES) {
         header = Buffer.concat([header, chunk.subarray(0, PNG_HEADER_BYTES - header.length)]);
       }
+      if (sidecar) {
+        state.sidecarBytes += chunk.length;
+        if (written > maxBytes) return callback(new SidecarTooLarge());
+        if (state.sidecarBytes > state.limits.maxSidecarTotalBytes) {
+          return callback(tooLarge(`The sidecar files in the import are larger than the ${formatSize(state.limits.maxSidecarTotalBytes)} limit.`));
+        }
+        return callback(null, chunk);
+      }
       state.totalBytes += chunk.length;
       if (written > maxBytes) {
-        return callback(tooLarge(`${show(label)} is larger than the ${mb(maxBytes)} limit for ${kind === 'manifest' ? 'run.json' : 'an image'}.`));
+        return callback(tooLarge(`${show(label)} is larger than the ${formatSize(maxBytes)} limit for ${what}.`));
       }
       if (state.totalBytes > state.limits.maxTotalBytes) {
-        return callback(tooLarge(`The import is larger than the ${mb(state.limits.maxTotalBytes)} limit.`));
+        return callback(tooLarge(`The import is larger than the ${formatSize(state.limits.maxTotalBytes)} limit.`));
       }
       return callback(null, chunk);
     }
@@ -177,12 +360,17 @@ async function stageFile(source, parts, kind, state) {
     // 'wx': a second entry with the same name must not silently replace the first.
     await pipeline(source, counter, fs.createWriteStream(dest, { flags: 'wx' }));
   } catch (err) {
+    if (err instanceof SidecarTooLarge) {
+      // The partial file stays as the placeholder (see recordOversizeSidecar).
+      state.files.set(label, { kind, oversize: true });
+      return;
+    }
     if (['EEXIST', 'ENOTDIR', 'EISDIR'].includes(err.code)) {
       throw badInput(`The input contains ${show(label)} more than once (or as both a file and a folder). Nothing was imported.`);
     }
     throw err;
   }
-  state.files.set(label, { sha256: hash.digest('hex'), header });
+  state.files.set(label, { kind, sha256: hash.digest('hex'), header });
   if (kind === 'manifest') state.manifests.push(parts);
 }
 
@@ -197,7 +385,7 @@ function countEntry(state) {
 function countStaged(state) {
   state.staged += 1;
   if (state.staged > state.limits.maxEntries) {
-    throw tooLarge(`The input has more than ${state.limits.maxEntries} run.json and PNG files.`);
+    throw tooLarge(`The input has more than ${state.limits.maxEntries} run.json, PNG and sidecar files.`);
   }
 }
 
@@ -250,9 +438,14 @@ async function stageZip(file, state) {
       if (entry.isEncrypted()) throw badInput(`${show(entry.fileName)} is encrypted; encrypted archives are not supported.`);
 
       // Quick refusal from the header; the real limit is enforced while streaming.
-      const max = kind === 'manifest' ? state.limits.maxManifestBytes : state.limits.maxFileBytes;
+      const { max } = sizeLimit(kind, state.limits);
       if (entry.uncompressedSize > max) {
-        throw tooLarge(`${show(entry.fileName)} is larger than the ${mb(max)} limit.`);
+        if (kind in SIDECAR_KINDS) {
+          countStaged(state);
+          recordOversizeSidecar(path.join(state.filesDir, ...parts), parts.join('/'), kind, state);
+          continue;
+        }
+        throw tooLarge(`${show(entry.fileName)} is larger than the ${formatSize(max)} limit.`);
       }
       const stream = await zip.openReadStreamPromise(entry);
       try {
@@ -315,7 +508,7 @@ function isOpenedFileInsideRoot(fd, root, parentAbs, name) {
 }
 
 /**
- * Copies a folder's run.json / *.png files. Symlinks are never followed below the
+ * Copies a folder's run.json / *.png / sidecar files. Symlinks are never followed below the
  * folder given (that folder itself may be a symlink: it is what the user asked for):
  * entries are checked with lstat, folders are only entered when their real path is
  * still inside the root, and files are opened with openInsideRoot. Listings are read
@@ -435,12 +628,15 @@ function checkPng(header, rel, where, limits) {
  * Validates one parsed run.json against the files staged next to it.
  *
  * @param {unknown} manifest - Parsed JSON
- * @param {(rel: string) => ({ sha256: string, header: Buffer } | undefined)} stagedFile
+ * @param {(rel: string) => ({ sha256: string, header: Buffer, sidecar?: object } | undefined)} stagedFile
  *   What staging recorded for a path relative to the run.json's folder (undefined if
- *   nothing was staged there)
+ *   nothing was staged there); a sidecar's record also has `kind` and `oversize`
  * @param {string} label - Where the manifest came from, for messages
  * @param {object} limits
- * @returns {{ run: object, createdAtSql: string, snapshots: object[] }}
+ * @returns {{ run: object, createdAtSql: string, snapshots: object[] }} Each snapshot has
+ *   `files` (its PNGs, verified) and `sidecars` ({ styles, baselineStyles, changes }: paths
+ *   relative to the run folder, null when there is none) whose names, sizes and hashes are
+ *   verified; `sidecarChecks` is what verifySidecars must still check inside them
  */
 export function validateManifest(manifest, stagedFile, label, limits = IMPORT_LIMITS) {
   const fail = (message) => invalid(`${label}: ${message}`);
@@ -454,7 +650,7 @@ export function validateManifest(manifest, stagedFile, label, limits = IMPORT_LI
     try {
       return fn();
     } catch (err) {
-      if (err instanceof ImportError) throw fail(err.message);
+      if (err instanceof ImportError) throw new ImportError(err.status, `${label}: ${err.message}`);
       throw err;
     }
   };
@@ -563,10 +759,95 @@ export function validateManifest(manifest, stagedFile, label, limits = IMPORT_LI
       throw invalid(`${at}: ${show(s.baseline_snapshot)} does not match baseline_sha256.`);
     }
 
-    return { route, viewport, status, mismatch_percentage: mismatch, baseline_sha256: baselineSha, file, files };
+    // Since 1.1.0, the "what changed" files: derived and hashed here; their content is
+    // checked by verifySidecars (async) only once all this has passed. A missing key (a
+    // 1.0.0 run) means null.
+    const names = snapshotFiles(route, viewport);
+    const sidecarChecks = [];
+    const sidecar = (key, hashKey, allowed, kind, png) => {
+      const rel = s[key] ?? null;
+      const hash = s[hashKey] ?? null;
+      if (rel !== null && rel !== allowed) {
+        const expected = allowed === null ? 'null' : `null or ${show(allowed)}`;
+        throw invalid(`${at}.${key} must be ${expected} (derived from its route, viewport and status), got ${show(rel)}.`);
+      }
+      if (rel === null) {
+        if (hash !== null) throw invalid(`${at}.${hashKey} must be null when ${key} is null, got ${show(hash)}.`);
+        return null;
+      }
+      checkString(hash, `${at}.${hashKey}`, { pattern: HEX_SHA256 });
+      const info = stagedFile(rel);
+      if (!info) throw invalid(`${at}: ${show(rel)} is missing from the input.`);
+      if (info.kind !== kind) throw invalid(`${at}: ${show(rel)} is not a valid ${SIDECAR_KINDS[kind].label}.`);
+      if (info.oversize) {
+        const { max, what } = sizeLimit(kind, limits);
+        throw tooLarge(`${at}: ${show(rel)} is larger than the ${formatSize(max)} limit for ${what}.`);
+      }
+      if (info.sha256 !== hash) throw invalid(`${at}: ${show(rel)} does not match ${hashKey}.`);
+      sidecarChecks.push({ at, rel, kind, sha256: hash, png });
+      return rel;
+    };
+    const sidecars = {
+      styles: sidecar('styles', 'styles_sha256', names.styles, 'styles', { rel: s.current, sha256: currentHash }),
+      // The compared baseline's: the run's copy, or for a new baseline the screenshot itself.
+      baselineStyles: sidecar('baseline_styles', 'baseline_styles_sha256',
+        compared ? `baselines/${names.styles}` : status === 'NEW_BASELINE' ? names.styles : null,
+        'styles', { rel: compared ? s.baseline_snapshot : s.current, sha256: baselineSha }),
+      changes: sidecar('changes', 'changes_sha256', status === 'DIFF' ? names.changes : null, 'changes', null)
+    };
+    if (status === 'NEW_BASELINE' && sidecars.baselineStyles !== null && sidecars.styles === null) {
+      throw invalid(`${at}.baseline_styles is the screenshot's own sidecar for a new baseline, so styles must be set too.`);
+    }
+
+    return { route, viewport, status, mismatch_percentage: mismatch, baseline_sha256: baselineSha, file, files, sidecars, sidecarChecks };
   }));
 
   return { run, createdAtSql: toSqliteTimestamp(createdAt), snapshots };
+}
+
+/**
+ * Checks the content of every sidecar validateManifest accepted (listed, derived name,
+ * within its size cap, hash as recorded): JSON shape, UTF-8, validator, unsafe
+ * characters, and that a styles sidecar describes its own PNG. Runs after every manifest
+ * has passed, reads each staged file asynchronously, re-checks its hash (so what is
+ * parsed is exactly what was verified) and lets other requests in after each file.
+ */
+async function verifySidecars(parsed, state) {
+  const prefix = parsed.runDir ? `${parsed.runDir}/` : '';
+  const verdicts = new Map(); // a new baseline lists its sidecar twice: parsed once
+  for (const s of parsed.snapshots) {
+    for (const { at, rel, kind, sha256, png } of s.sidecarChecks) {
+      const fail = (message) => invalid(`${parsed.label}: ${at}: ${show(rel)} ${message}`);
+      let verdict = verdicts.get(rel);
+      if (!verdict) {
+        const bytes = await fs.promises.readFile(path.join(state.filesDir, ...(prefix + rel).split('/')));
+        if (crypto.createHash('sha256').update(bytes).digest('hex') !== sha256) throw fail('changed while it was being imported.');
+        verdict = checkSidecar(kind, bytes);
+        verdicts.set(rel, verdict);
+        await yieldToEventLoop(); // parsing is synchronous: let requests in between files
+      }
+      if (!verdict.ok) throw fail(`is not a valid ${SIDECAR_KINDS[kind].label}: ${verdict.reason}.`);
+      if (png && verdict.pngSha256 !== png.sha256) {
+        throw fail(`describes a different screenshot (its png_sha256 is not the hash of ${show(png.rel)}).`);
+      }
+    }
+  }
+}
+
+/**
+ * How many staged sidecars no run.json lists (left behind by an earlier run with the same
+ * id, or outside every run folder). They are ignored like unlisted PNGs: never parsed,
+ * never imported.
+ */
+function countUnlistedSidecars(parsedRuns, state) {
+  const listed = new Set();
+  for (const p of parsedRuns) {
+    const prefix = p.runDir ? `${p.runDir}/` : '';
+    for (const s of p.snapshots) for (const rel of Object.values(s.sidecars)) if (rel) listed.add(prefix + rel);
+  }
+  let count = 0;
+  for (const [rel, info] of state.files) if (info.kind in SIDECAR_KINDS && !listed.has(rel)) count += 1;
+  return count;
 }
 
 // ─── Run ids ─────────────────────────────────────────────────────────────────
@@ -683,7 +964,8 @@ function moveIntoRuns(out, finalDir, runsDir) {
  * @param {string} [options.runId] - Local id to use (only when the input holds one run)
  * @param {Partial<typeof IMPORT_LIMITS>} [options.limits] - Lower limits (tests)
  * @returns {Promise<{ runs: Array<{ id: string, url: string, status: string,
- *   snapshots: number, renamedFrom?: string, alreadyImported?: true }> }>}
+ *   snapshots: number, renamedFrom?: string, alreadyImported?: true }>, warnings?: string[] }>}
+ *   warnings: things that were ignored (e.g. unlisted sidecar files), only when there are any
  * @throws {ImportError} See the module comment for the statuses
  */
 export async function importRuns(source, { storageRoot, db, runId, limits: limitOverrides } = {}) {
@@ -710,7 +992,8 @@ export async function importRuns(source, { storageRoot, db, runId, limits: limit
     limits,
     entries: 0, // everything seen (maxArchiveEntries)
     staged: 0, // files staged (maxEntries)
-    totalBytes: 0,
+    totalBytes: 0, // run.json and PNGs
+    sidecarBytes: 0,
     manifests: [],
     files: new Map() // staged path -> { sha256, header }
   };
@@ -750,7 +1033,13 @@ export async function importRuns(source, { storageRoot, db, runId, limits: limit
       }
       const prefix = runDirs[i] ? `${runDirs[i]}/` : '';
       const stagedFile = (rel) => state.files.get(prefix + rel);
-      parsedRuns.push({ ...validateManifest(json, stagedFile, label, limits), runDir: runDirs[i] });
+      parsedRuns.push({ ...validateManifest(json, stagedFile, label, limits), runDir: runDirs[i], label });
+    }
+    for (const parsed of parsedRuns) await verifySidecars(parsed, state);
+    const warnings = [];
+    const unlisted = countUnlistedSidecars(parsedRuns, state);
+    if (unlisted > 0) {
+      warnings.push(`${unlisted} sidecar file${unlisted === 1 ? '' : 's'} not listed in any run.json ${unlisted === 1 ? 'was' : 'were'} ignored.`);
     }
 
     // From here on everything is synchronous, so a concurrent import in this process
@@ -765,7 +1054,7 @@ export async function importRuns(source, { storageRoot, db, runId, limits: limit
 
     commitRuns(plans.filter((p) => !p.alreadyImported), { root, runsDir, db, state });
 
-    return {
+    const result = {
       runs: plans.map(({ parsed, id, alreadyImported }) => {
         const entry = {
           id,
@@ -778,15 +1067,18 @@ export async function importRuns(source, { storageRoot, db, runId, limits: limit
         return entry;
       })
     };
+    if (warnings.length > 0) result.warnings = warnings;
+    return result;
   } finally {
     await fs.promises.rm(stagingDir, { recursive: true, force: true });
   }
 }
 
 /**
- * Moves each run's validated images into runs/<id>/ (current + diff at the top,
- * compared baselines under baselines/, like the CLI writes them) and records all runs
- * in one transaction. If anything fails, the folders moved so far are removed again.
+ * Moves each run's validated images and sidecars into runs/<id>/ (current, diff, their
+ * styles sidecar and changes.json at the top, compared baselines and their sidecars under
+ * baselines/, like the CLI writes them) and records all runs in one transaction. If
+ * anything fails, the folders moved so far are removed again.
  */
 function commitRuns(plans, { root, runsDir, db, state }) {
   const moved = [];
@@ -796,11 +1088,12 @@ function commitRuns(plans, { root, runsDir, db, state }) {
       const from = path.join(state.filesDir, ...(parsed.runDir ? parsed.runDir.split('/') : []));
       const out = path.join(state.stagingDir, 'out', String(i));
       fs.mkdirSync(path.join(out, 'baselines'), { recursive: true });
+      // A set: a new baseline's sidecar is listed twice (styles and baseline_styles).
+      const rels = new Set();
       for (const s of parsed.snapshots) {
-        for (const rel of Object.values(s.files)) {
-          if (rel) fs.renameSync(path.join(from, ...rel.split('/')), path.join(out, ...rel.split('/')));
-        }
+        for (const rel of [...Object.values(s.files), ...Object.values(s.sidecars)]) if (rel) rels.add(rel);
       }
+      for (const rel of rels) fs.renameSync(path.join(from, ...rel.split('/')), path.join(out, ...rel.split('/')));
       const finalDir = path.join(runsDir, id);
       if (pathExists(finalDir)) throw new ImportError(409, `runs/${id} appeared while importing; try again.`);
       moveIntoRuns(out, finalDir, runsDir);

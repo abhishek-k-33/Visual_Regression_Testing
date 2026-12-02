@@ -179,11 +179,18 @@ describe('importRuns', () => {
       expect(match.baseline_sha256).toBe(manifest.snapshots[1].baseline_sha256);
       expect(missing).toMatchObject({ baseline_sha256: 'none', baseline_snapshot_path: null, diff_path: null });
 
-      // Exactly the referenced images; no run.json / summary.md; nothing left in staging.
-      expect(Object.keys(treeHashes(dir)).sort()).toEqual([
-        'about-desktop-diff.png', 'about-desktop.png', 'baselines/about-desktop.png', 'baselines/index-desktop.png',
-        'index-desktop-diff.png', 'index-desktop.png', 'new-desktop.png'
+      // Exactly the referenced images and (since 1.1.0) their styles sidecars and the
+      // DIFF's changes.json, byte for byte; no run.json / summary.md; nothing left in staging.
+      const imported = treeHashes(dir);
+      expect(Object.keys(imported).sort()).toEqual([
+        'about-desktop-diff.png', 'about-desktop.png', 'about-desktop.styles.json',
+        'baselines/about-desktop.png', 'baselines/about-desktop.styles.json',
+        'baselines/index-desktop.png', 'baselines/index-desktop.styles.json',
+        'index-desktop-diff.png', 'index-desktop.changes.json', 'index-desktop.png', 'index-desktop.styles.json',
+        'new-desktop.png', 'new-desktop.styles.json'
       ]);
+      const ci = treeHashes(ciRunDir);
+      for (const [rel, hash] of Object.entries(imported)) expect(hash, rel).toBe(ci[rel]);
       expect(sha(fs.readFileSync(path.join(dir, 'index-desktop.png')))).toBe(manifest.snapshots[0].current_sha256);
       expect(leftovers()).toEqual([]);
     }
@@ -484,7 +491,7 @@ describe('importRuns', () => {
       expect(err.message).toContain('import is larger');
     });
 
-    it('413: a run.json over 1 MB', async () => {
+    it('413: a run.json over its limit (4 MB)', async () => {
       const err = await rejection(importRuns({ kind: 'zip', file: craftedZip((m) => { m.padding = 'x'.repeat(IMPORT_LIMITS.maxManifestBytes); }) }, opts()));
       expect(err.status).toBe(413);
     });
@@ -659,6 +666,11 @@ describe('importRuns', () => {
       expect(crossDevice).toEqual([localRunDir('ci_diff'), localRunDir('ci_base')]);
       expect(fs.readdirSync(path.join(storageRoot, 'runs')).sort()).toEqual(['ci_base', 'ci_diff']); // no .import-* left
       expect(sha(fs.readFileSync(path.join(localRunDir('ci_diff'), 'index-desktop.png')))).toBe(manifest.snapshots[0].current_sha256);
+      // The sidecars travel with the folder copy too.
+      const s0 = manifest.snapshots[0];
+      expect(sha(fs.readFileSync(path.join(localRunDir('ci_diff'), s0.changes)))).toBe(s0.changes_sha256);
+      expect(sha(fs.readFileSync(path.join(localRunDir('ci_diff'), s0.baseline_styles)))).toBe(s0.baseline_styles_sha256);
+      expect(fs.existsSync(path.join(localRunDir('ci_base'), 'index-desktop.styles.json'))).toBe(true);
       expect(leftovers()).toEqual([]);
     });
 
@@ -818,6 +830,8 @@ describe('importRuns', () => {
       const result = approveSnapshot(snap.id, db, { storageRoot });
       expect(result.snapshot.status).toBe('APPROVED');
       expect(sha(fs.readFileSync(path.join(storageRoot, 'baselines', 'index-desktop.png')))).toBe(manifest.snapshots[0].current_sha256);
+      // The imported styles sidecar went with it (it describes the approved screenshot).
+      expect(sha(fs.readFileSync(path.join(storageRoot, 'baselines', 'index-desktop.styles.json')))).toBe(manifest.snapshots[0].styles_sha256);
     });
 
     it('is refused (409) when the local baseline differs, and the page says so up front', async () => {

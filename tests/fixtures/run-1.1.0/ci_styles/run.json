@@ -39,7 +39,9 @@
       "styles": "index-desktop.styles.json",
       "styles_sha256": "f7cba5f0923c028991d86aa9807b3738ad47f54c57cdcaf9b19d6e9d3a0879df",
       "baseline_styles": "baselines/index-desktop.styles.json",
-      "baseline_styles_sha256": "76e0e51f374086772efd60f60b35fdd5028ee1f5bd12c149839910aea7fea107"
+      "baseline_styles_sha256": "76e0e51f374086772efd60f60b35fdd5028ee1f5bd12c149839910aea7fea107",
+      "changes": "index-desktop.changes.json",
+      "changes_sha256": "a5dd51a1cdc3105164ff89622ba16219fccd28f67e75e27ceb0422bb3db1f86d"
     }
   ]
 }

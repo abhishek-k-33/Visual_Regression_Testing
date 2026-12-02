@@ -277,12 +277,18 @@ program
           const baselineSha256 = sha256(fs.readFileSync(baselinePath));
           // Same rule as compare's NEW_BASELINE: the sidecar follows, or a stale one goes.
           const promotedStyles = promoteStylesSidecar(snap.filepath, baselinePath, { pngSha256: baselineSha256, enabled: config.explain.enabled });
-          // No comparison, so no "what changed": not even one left by an earlier run with this id.
-          const staleChanges = path.join(path.dirname(snap.filepath), snapshotFiles(snap.route, snap.viewport).changes);
-          try {
-            if (fitsFileName(staleChanges)) removeIfExists(staleChanges);
-          } catch (err) {
-            log.warn(`    [WARN] Could not remove an old ${path.basename(staleChanges)}: ${sanitizeMessage(err.message)}`);
+          // No comparison, so no "what changed" and no per-run baseline copy: not even the
+          // changes.json or copy sidecar an earlier run with this id left.
+          const names = snapshotFiles(snap.route, snap.viewport);
+          for (const stale of [
+            path.join(path.dirname(snap.filepath), names.changes),
+            path.join(path.dirname(snap.filepath), 'baselines', names.styles)
+          ]) {
+            try {
+              if (fitsFileName(stale)) removeIfExists(stale);
+            } catch (err) {
+              log.warn(`    [WARN] Could not remove an old ${path.basename(stale)}: ${sanitizeMessage(err.message)}`);
+            }
           }
           log.info(`    [UPDATED BASELINE] ${snap.route} @ ${snap.viewport}`);
           newBaselineCount++;
@@ -501,7 +507,8 @@ program
       const { importRuns } = await import('../server/importRuns.js');
       closeDb = dbModule.closeDb;
       db = dbModule.getDb(path.join(storageRoot, 'data.sqlite'));
-      const { runs } = await importRuns(source, { storageRoot, db, runId: options.runId });
+      const { runs, warnings = [] } = await importRuns(source, { storageRoot, db, runId: options.runId });
+      for (const warning of warnings) console.warn(`[WARN] ${sanitizeForDisplay(warning)}`);
 
       const dashboardPort = process.env.PORT || 4000; // the port `visual-ci serve` uses by default
       const fresh = runs.filter((r) => !r.alreadyImported).length;
