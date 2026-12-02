@@ -1086,7 +1086,7 @@ node tests/verify-phase-5.js
  ✓ tests/lazy-imports.test.js (14 tests)
  ✓ tests/package.test.js (19 tests)
  ✓ tests/demo-app.test.js (8 tests)
- ✓ tests/build-static-demo.test.js (14 tests)
+ ✓ tests/build-static-demo.test.js (16 tests)
  ✓ tests/db.test.js (19 tests)
  ✓ tests/docker.test.js (3 tests)
  ✓ tests/action.test.js (241 tests)
@@ -1122,11 +1122,13 @@ node tests/verify-phase-5.js
  ✓ tests/theme-contrast.test.js (9 tests)
  ✓ tests/responsive-theme.test.js (9 tests)
  ✓ tests/reporter.test.js (19 tests)
- ✓ tests/a11y-axe.test.js (14 tests)
+ ✓ tests/a11y-axe.test.js (18 tests)
  ✓ tests/keyboard-ui.test.js (20 tests)
+ ✓ tests/what-changed-ui.test.js (9 tests)
+ ✓ tests/what-changed.test.js (47 tests)
 
- Test Files  55 passed (55)
-      Tests  1541 passed (1541)
+ Test Files  57 passed (57)
+      Tests  1603 passed (1603)
 ```
 
 ---
