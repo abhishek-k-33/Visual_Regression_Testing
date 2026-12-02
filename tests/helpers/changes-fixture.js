@@ -104,3 +104,15 @@ export function writeChangesNextTo(currentPng, doc) {
   fs.writeFileSync(file, typeof doc === 'string' ? doc : JSON.stringify(doc));
   return file;
 }
+
+/**
+ * Gives a run made by ui-fixture's createReviewRun "What changed" files, like the CLI
+ * would: card 1 ("/" desktop, DIFF) explainedDoc(), card 2 ("/about" desktop, DIFF)
+ * unavailable because the baseline has no styles. Cards 0 and 3 are not DIFF.
+ */
+export function explainReviewRun(storageRoot, runId) {
+  writeChangesNextTo(path.join(storageRoot, 'runs', runId, 'index-desktop.png'), explainedDoc());
+  writeChangesNextTo(path.join(storageRoot, 'runs', runId, 'about-desktop.png'), changesDoc({
+    status: 'unavailable', reason: 'no-baseline-styles', regions: [{ box: [0, 40, 480, 50], changes: [] }]
+  }));
+}

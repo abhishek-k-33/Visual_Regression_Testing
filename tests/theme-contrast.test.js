@@ -59,7 +59,18 @@ const PAIRS = [
   // UI components
   ['search box / toggle border on page', '--control-border', ['--bg-main'], AA_UI],
   ['search box / toggle border on navbar', '--control-border', ['--bg-secondary'], AA_UI],
-  ['active tab underline', '--primary-blue', ['--bg-table'], AA_UI]
+  ['active tab underline', '--primary-blue', ['--bg-table'], AA_UI],
+  // "What changed" (1.1.0): numbered region labels (over the diff image and in the list),
+  // the region outline against its halo (the diff image keeps its own colours), kind tags
+  ['region label', '--region-label-text', ['--region-label-bg'], AA_TEXT],
+  ['active region label', '--region-label-active-text', ['--region-label-active-bg'], AA_TEXT],
+  ['region outline against its halo', '--region-outline', ['--region-halo'], AA_UI],
+  ['active region outline against its halo', '--region-outline-active', ['--region-halo'], AA_UI],
+  ['What changed kind tag', '--text-secondary', ['--subtle-fill', '--bg-table'], AA_TEXT],
+  ['What changed selector', '--bright-cyan', ['--bg-table'], AA_TEXT],
+  ['Show on diff button', '--primary-on-tint', ['--primary-tint-bg', '--bg-table'], AA_TEXT],
+  ['Show on diff button (hover)', '--on-accent', ['--primary-blue'], AA_TEXT],
+  ['What changed message', '--text-secondary', ['--subtle-fill', '--bg-surface'], AA_TEXT]
 ];
 
 describe('theme tokens (styles.css)', () => {
