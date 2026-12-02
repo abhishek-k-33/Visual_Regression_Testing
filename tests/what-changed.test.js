@@ -14,7 +14,7 @@ import { whatChangedPanel, colorSwatch } from '../src/server/whatChanged.js';
 import app from '../src/server/app.js';
 import { pageLocals } from '../src/server/urls.js';
 import {
-  changesDoc, explainedDoc, styleChange, textChange, unexplainedChange, writeChangesNextTo
+  changesDoc, explainedDoc, styleChange, textChange, movedChange, unexplainedChange, writeChangesNextTo
 } from './helpers/changes-fixture.js';
 
 let tmp;
@@ -107,7 +107,10 @@ describe('snap.whatChanged (runDetailModel)', () => {
     const snap = seed({ changes: changesDoc({ status: 'unavailable', reason: 'no-baseline-styles', regions: [{ box: [0, 0, 10, 10], changes: [] }] }) });
     expect(snap.whatChanged).toMatchObject({ status: 'unavailable', reason: 'no-baseline-styles' });
     expect(snap.whatChangedPanel.message).toMatch(/baseline was captured before this feature.*re-capture the baseline/i);
-    expect(snap.whatChangedPanel.regions).toEqual([]);
+    // Where things changed is still known: the regions stay, without details.
+    expect(snap.whatChangedPanel.regions).toEqual([
+      { n: 1, box: { left: 0, top: 0, width: 2.0833, height: 3.125 }, area: '10 × 10 px at 0, 0', more: 0, changes: [] }
+    ]);
   });
 
   it('is "unavailable" (unreadable) for invalid JSON, a wrong schema, a symlink or a file over 256 KB', () => {
@@ -293,10 +296,21 @@ describe('server-rendered panel (run-detail.ejs)', () => {
     expect(html).toContain('/js/what-changed.js');
   });
 
-  it('renders the unavailable message and no regions or overlay', async () => {
-    seed({ changes: changesDoc({ status: 'unavailable', reason: 'no-baseline-styles', regions: [{ box: [0, 0, 10, 10], changes: [] }] }) });
+  it('renders the unavailable message, and still the numbered regions and boxes, each with a "no details" line', async () => {
+    seed({ changes: changesDoc({ status: 'unavailable', reason: 'no-baseline-styles', regions: [{ box: [0, 0, 10, 10], changes: [] }, { box: [0, 100, 50, 20], changes: [] }] }) });
     const html = await render(runDetailModel({ db, runId: 'r1', storageRoot }));
     expect(html).toContain('Style details unavailable: the baseline was captured before this feature');
+    expect(html.match(/<li class="wc-region"/g)).toHaveLength(2);
+    expect(html.match(/class="wc-detail wc-no-details">No details for this region\.<\/p>/g)).toHaveLength(2);
+    expect(html).not.toContain('<ul class="wc-changes">');
+    expect(html.match(/class="region-box"/g)).toHaveLength(2);
+    expect(html.match(/class="btn-show-region"/g)).toHaveLength(2);
+  });
+
+  it('an unreadable file has no regions at all (nothing of it is trusted)', async () => {
+    seed({ changes: '{ nope' });
+    const html = await render(runDetailModel({ db, runId: 'r1', storageRoot }));
+    expect(html).toContain('Style details unavailable: ');
     expect(html).not.toContain('class="wc-region"');
     expect(html).not.toContain('class="region-overlay"');
   });
@@ -316,7 +330,10 @@ describe('server-rendered panel (run-detail.ejs)', () => {
         box: [0, 0, 100, 100],
         changes: [
           styleChange(`div.${'x'.repeat(5)} > a[href="${attr}"]`, [['color', 'rgb(1, 2, 3)"><img src=x onerror=alert(1)>', `red; background: url(${evil})`]]),
-          textChange(`p > ${evil}`, evil, '</li></ol><img src=x onerror=alert(2)>')
+          textChange(`p > ${evil}`, evil, '</li></ol><img src=x onerror=alert(2)>'),
+          // The cause: its selector (also in a title attribute) and its from/to values
+          movedChange('body > a.btn', 4, 0, { selector: `div[data-x="${attr}"] > <b onclick=alert(5)>`, prop: 'margin-left', from: '<img src=x onerror=alert(3)>', to: `${evil}` }),
+          unexplainedChange('image', 'body > <svg onload=alert(4)>')
         ]
       }]
     });
@@ -327,6 +344,12 @@ describe('server-rendered panel (run-detail.ejs)', () => {
     expect(html).not.toContain('onmouseover="alert');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).toContain('&lt;img src=x onerror=alert(2)&gt;');
+    expect(html).not.toContain('<b onclick');
+    expect(html).not.toContain('<svg onload');
+    expect(html).toContain('&lt;img src=x onerror=alert(3)&gt;');
+    expect(html).toContain('&lt;svg onload=alert(4)&gt;');
+    // The cause's full selector in a title attribute, quotes escaped
+    expect(html).toContain('title="div[data-x=&#34;&#34; onmouseover=&#34;alert(1)&#34;] &gt; &lt;b onclick=alert(5)&gt;"');
     expect(html).not.toContain('class="wc-swatch"');
     for (const style of html.matchAll(/style="([^"]*)"/g)) expect(style[1]).not.toMatch(/alert|url\(|script/);
   });
