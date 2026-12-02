@@ -92,6 +92,21 @@ describe('compareSnapshot and styles sidecars', () => {
     expect(r.stylesPath).not.toBeNull();
   });
 
+  it.each([
+    ['NEW_BASELINE', false],
+    ['MISSING_BASELINE', true]
+  ])('a reused run id: %s removes the per-run baseline sidecar and changes.json an earlier run left', (status, strict) => {
+    // An earlier run with this id compared against a baseline that has since been deleted.
+    fs.mkdirSync(path.dirname(perRunStyles()), { recursive: true });
+    fs.writeFileSync(perRunStyles(), sidecarFor(BLUE, 'old'));
+    fs.writeFileSync(path.join(runDir, 'index-desktop.changes.json'), '{"old":true}');
+    const r = compare(RED, { strict, explain: { enabled: true } });
+    expect(r.status).toBe(status);
+    expect(fs.existsSync(perRunStyles())).toBe(false);
+    expect(fs.existsSync(path.join(runDir, 'index-desktop.changes.json'))).toBe(false);
+    expect(r.stylesPath).not.toBeNull(); // the screenshot's own sidecar stays
+  });
+
   it('explain off: a valid baseline sidecar is not copied into the run (it carries page text), and an older copy goes', () => {
     fs.mkdirSync(baselinesDir, { recursive: true });
     fs.writeFileSync(baselinePng(), BLUE);
@@ -190,6 +205,16 @@ describe('the CLI and styles sidecars (real Chromium)', () => {
     await new Promise((resolve) => site.close(resolve));
     fs.rmSync(workDir, { recursive: true, force: true });
   });
+
+  it('--update-baselines with a reused run id removes the per-run baseline sidecar an earlier run left', async () => {
+    const stale = path.join(runDir('run_reused'), 'baselines', 'index-desk.styles.json');
+    fs.mkdirSync(path.dirname(stale), { recursive: true });
+    fs.writeFileSync(stale, '{"old":true}');
+    const { code } = await runCli(['--update-baselines', '-r', 'run_reused']);
+    expect(code).toBe(0);
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(manifestOf('run_reused').snapshots[0].baseline_styles).toBe('index-desk.styles.json');
+  }, 60000);
 
   it('--update-baselines promotes the sidecar and records it in run.json', async () => {
     const { code } = await runCli(['--update-baselines', '-r', 'run_update']);

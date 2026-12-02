@@ -3,13 +3,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import app from '../src/server/app.js';
 import { initDb, closeDb, getSnapshotsByRunId, approveSnapshot } from '../src/server/db.js';
 import { importRuns, IMPORT_LIMITS } from '../src/server/importRuns.js';
 import { readChangesFile } from '../src/cli/explain/snapshot.js';
 import { STYLES_LIMITS, CHANGES_LIMITS } from '../src/shared/schemas.js';
 import { writeZip, folderEntries } from './helpers/zip.js';
-import { writeFakeRun } from './helpers/fake-run.js';
+import { writeFakeRun, fakeStyles } from './helpers/fake-run.js';
+import { serializeStyles } from '../src/cli/styles/sidecar.js';
 
 // Since 1.1.0 an import also brings the "what changed" files of each snapshot: the styles
 // sidecars (<name>.styles.json, of the screenshot and of the compared baseline copy) and
@@ -202,8 +205,36 @@ describe('importing the styles sidecars and changes.json', () => {
         { name: 'stray/index-desktop.styles.json', data: 'not even JSON' },
         { name: 'stray/index-desktop.png', data: 'not a PNG' }
       ];
-      await importRuns({ kind: 'zip', file: writeZip(path.join(work, 'stray.zip'), entries) }, opts());
+      const result = await importRuns({ kind: 'zip', file: writeZip(path.join(work, 'stray.zip'), entries) }, opts());
       expect(fs.existsSync(path.join(runsDir(), 'stray'))).toBe(false);
+      expect(result.warnings).toEqual(['1 sidecar file not listed in any run.json was ignored.']);
+    });
+
+    it('an oversized sidecar outside every run folder is ignored, not a 413', async () => {
+      const { runDir } = fakeRun();
+      const big = `"${'x'.repeat(STYLES_LIMITS.maxReadBytes)}"`;
+      const entries = [
+        ...folderEntries(runDir, 'ci_side'),
+        { name: 'stray/a-desktop.styles.json', data: big } // its zip header says it is too large
+      ];
+      const result = await importRuns({ kind: 'zip', file: writeZip(path.join(work, 'big-stray.zip'), entries) }, opts());
+      expect(result.runs).toEqual([expect.objectContaining({ id: 'ci_side' })]);
+      expect(result.warnings).toEqual(['1 sidecar file not listed in any run.json was ignored.']);
+
+      const dir = path.join(work, 'big-stray-dir');
+      fs.cpSync(runDir, path.join(dir, 'ci_side'), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'stray'));
+      fs.writeFileSync(path.join(dir, 'stray', 'a-desktop.changes.json'), big); // counted while copying
+      const fromDir = await importRuns({ kind: 'dir', path: dir }, opts({ runId: 'from_dir' }));
+      expect(fromDir.runs).toEqual([expect.objectContaining({ id: 'from_dir' })]);
+      expect(leftovers()).toEqual([]);
+    });
+
+    it('a run without sidecars imports with no warnings key', async () => {
+      const { runDir } = writeFakeRun(fs.mkdtempSync(path.join(work, 'plain-')), { runId: 'ci_plain' });
+      expect(await importRuns({ kind: 'dir', path: runDir }, opts())).toEqual({
+        runs: [expect.objectContaining({ id: 'ci_plain' })]
+      });
     });
 
     it('unknown keys in changes.json are accepted (a later v1 may add fields) but never shown', async () => {
@@ -300,6 +331,7 @@ describe('importing the styles sidecars and changes.json', () => {
         e.name.endsWith('.changes.json') ? { ...e, declaredSize: CHANGES_LIMITS.maxBytes + 1 } : e));
       const err = await rejection(importRuns({ kind: 'zip', file: writeZip(path.join(work, 'h.zip'), entries) }, opts()));
       expect(err.status).toBe(413);
+      expect(err.message).toMatch(/index-desktop\.changes\.json" is larger than the 256 KB limit/);
     });
 
     it.each([
@@ -351,31 +383,86 @@ describe('importing the styles sidecars and changes.json', () => {
         await expectRejected(runDir, 422, /control or invisible formatting character/);
       });
 
-      it('a deeply nested unknown value is refused without exhausting the stack', async () => {
+      it('a deeply nested unknown value is refused before it is parsed', async () => {
         const { runDir } = fakeRun();
         const doc = JSON.parse(fs.readFileSync(path.join(runDir, 'index-desktop.changes.json'), 'utf8'));
         const deep = `${'['.repeat(50000)}"\u202E"${']'.repeat(50000)}`;
         replaceSidecar(runDir, 'index-desktop.changes.json', JSON.stringify(doc).replace(/}$/, `,"deep":${deep}}`));
-        await expectRejected(runDir, 422);
+        await expectRejected(runDir, 422, /nested more than 64 levels deep/);
       });
     });
 
-    describe('sidecars not listed in run.json', () => {
-      it('422 for a sidecar file the manifest does not list (field null)', async () => {
+    describe('the shape of a listed sidecar is bounded before it is parsed', () => {
+      const styles = (runDir) => JSON.parse(fs.readFileSync(path.join(runDir, 'index-desktop.styles.json'), 'utf8'));
+      it.each([
+        ['65 levels deep', (d) => { d.extra = JSON.parse(`${'['.repeat(64)}${']'.repeat(64)}`); }, /nested more than 64 levels deep/],
+        ['an object of 65 keys', (d) => { d.extra = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`k${i}`, 0])); }, /an object with more than 64 keys/],
+        ['more than 300,000 values', (d) => { d.extra = new Array(300001).fill(0); }, /more than 300000 values/]
+      ])('422 for %s (hidden under an unknown key)', async (_label, edit, message) => {
+        const { runDir } = fakeRun();
+        const doc = styles(runDir);
+        edit(doc);
+        replaceSidecar(runDir, 'index-desktop.styles.json', JSON.stringify(doc));
+        await expectRejected(runDir, 422, message);
+      });
+
+      it('64 levels and 64 keys are fine (strings and escaped quotes do not count)', async () => {
+        const { runDir } = fakeRun();
+        const doc = styles(runDir);
+        // The document itself is level 1, so 63 more; brackets and colons inside strings are text.
+        doc.extra = JSON.parse(`${'['.repeat(63)}"[[{:,\\"}]"${']'.repeat(63)}`);
+        doc.wide = Object.fromEntries(Array.from({ length: 64 }, (_, i) => [`k${i}`, '{"a":[1,2]}']));
+        replaceSidecar(runDir, 'index-desktop.styles.json', JSON.stringify(doc));
+        await importRuns({ kind: 'dir', path: runDir }, opts());
+        expect(fs.readFileSync(path.join(runsDir(), 'ci_side', 'index-desktop.styles.json'), 'utf8')).toBe(JSON.stringify(doc));
+      });
+    });
+
+    describe('sidecars not listed in run.json are ignored, like unlisted PNGs', () => {
+      it('a sidecar file the manifest does not list (field null) is not imported', async () => {
         const { runDir } = fakeRun();
         editManifest(runDir, (_m, s) => { s.changes = null; s.changes_sha256 = null; });
-        await expectRejected(runDir, 422, /index-desktop\.changes\.json" is not listed in run\.json/);
+        const result = await importRuns({ kind: 'zip', file: zipOf(runDir) }, opts());
+        expect(result.warnings).toEqual(['1 sidecar file not listed in any run.json was ignored.']);
+        expect(fs.existsSync(path.join(runsDir(), 'ci_side', 'index-desktop.changes.json'))).toBe(false);
+        expect(fs.existsSync(path.join(runsDir(), 'ci_side', 'index-desktop.styles.json'))).toBe(true);
       });
 
       it.each([
         ['another snapshot\'s name', 'about-desktop.styles.json'],
         ['in baselines/', 'baselines/about-desktop.changes.json'],
         ['in another subfolder', 'extra/index-desktop.styles.json']
-      ])('422 for an extra sidecar: %s', async (_label, rel) => {
+      ])('an extra sidecar (%s) is not imported, and not even parsed', async (_label, rel) => {
         const { runDir } = fakeRun();
         fs.mkdirSync(path.dirname(path.join(runDir, rel)), { recursive: true });
-        fs.copyFileSync(path.join(runDir, 'index-desktop.styles.json'), path.join(runDir, rel));
-        await expectRejected(runDir, 422, /is not listed in run\.json/);
+        fs.writeFileSync(path.join(runDir, rel), `${'['.repeat(100000)}`); // would be refused if it were parsed
+        for (const source of [{ kind: 'dir', path: runDir }, { kind: 'zip', file: zipOf(runDir) }]) {
+          const result = await importRuns(source, opts({ runId: `r_${source.kind}` }));
+          expect(result.warnings, source.kind).toEqual(['1 sidecar file not listed in any run.json was ignored.']);
+          expect(fs.existsSync(path.join(runsDir(), `r_${source.kind}`, rel)), source.kind).toBe(false);
+        }
+      });
+
+      it('an oversized unlisted sidecar is ignored too; a listed one is a 413', async () => {
+        const { runDir } = fakeRun();
+        fs.writeFileSync(path.join(runDir, 'other-desktop.changes.json'), 'x'.repeat(CHANGES_LIMITS.maxBytes + 1));
+        const result = await importRuns({ kind: 'zip', file: zipOf(runDir) }, opts());
+        expect(result.warnings).toEqual(['1 sidecar file not listed in any run.json was ignored.']);
+      });
+
+      it('visual-ci import prints the warning', async () => {
+        const { runDir } = fakeRun();
+        fs.copyFileSync(path.join(runDir, 'index-desktop.styles.json'), path.join(runDir, 'about-desktop.styles.json'));
+        const env = { ...process.env, VISUAL_STORAGE_DIR: path.join(work, 'cli-storage') };
+        for (const key of ['CI', 'GITHUB_STEP_SUMMARY']) delete env[key];
+        const out = await new Promise((resolve) => {
+          execFile('node', [path.resolve('src/cli/index.js'), 'import', runDir], { cwd: work, env }, (err, stdout, stderr) => {
+            resolve({ code: err ? err.code : 0, stdout, stderr });
+          });
+        });
+        expect(out.code, out.stderr).toBe(0);
+        expect(out.stderr).toContain('[WARN] 1 sidecar file not listed in any run.json was ignored.');
+        expect(out.stdout).toContain('Imported 1 run');
       });
     });
 
@@ -438,5 +525,103 @@ describe('importing the styles sidecars and changes.json', () => {
   it('IMPORT_LIMITS has a size cap per sidecar kind, matching the validators', () => {
     expect(IMPORT_LIMITS.maxStylesBytes).toBe(STYLES_LIMITS.maxReadBytes);
     expect(IMPORT_LIMITS.maxChangesBytes).toBe(CHANGES_LIMITS.maxBytes);
+  });
+
+  describe('sidecars have their own size budget; the PNG total is as before 1.1.0', () => {
+    it('IMPORT_LIMITS: 500 MB for run.json and PNGs, 512 MB for sidecars', () => {
+      expect(IMPORT_LIMITS.maxTotalBytes).toBe(500 * 1024 * 1024);
+      expect(IMPORT_LIMITS.maxSidecarTotalBytes).toBe(512 * 1024 * 1024);
+    });
+
+    it('a run whose PNGs and run.json fill maxTotalBytes exactly still imports with realistic sidecars', async () => {
+      // A realistic, large styles sidecar: 4000 elements, about 300 KB.
+      const elements = Array.from({ length: 4000 }, (_, i) => ({
+        p: i === 0 ? -1 : 0, tag: i === 0 ? 'html' : 'div', sel: i === 0 ? 'html' : `div.card:nth-child(${i})`,
+        box: [i % 64, i, 120, 24], s: i % 2, ...(i % 3 ? { t: `Item number ${i}` } : {})
+      }));
+      const { runDir } = fakeRun({
+        edit: (docs) => {
+          docs.styles = { ...docs.styles, elements };
+          docs.baselineStyles = { ...docs.baselineStyles, elements };
+        }
+      });
+      const size = (rel) => fs.statSync(path.join(runDir, rel)).size;
+      expect(size('index-desktop.styles.json')).toBeGreaterThan(250 * 1024);
+      const pngAndManifest = ['run.json', 'index-desktop.png', 'index-desktop-diff.png', 'baselines/index-desktop.png'].reduce((n, rel) => n + size(rel), 0);
+      const result = await importRuns({ kind: 'zip', file: zipOf(runDir) }, opts({ limits: { maxTotalBytes: pngAndManifest } }));
+      expect(result.runs).toEqual([expect.objectContaining({ id: 'ci_side' })]);
+      expect(size('index-desktop.styles.json')).toBe(fs.statSync(path.join(runsDir(), 'ci_side', 'index-desktop.styles.json')).size);
+      // One byte less for the PNGs is still a 413, as before.
+      const err = await rejection(importRuns({ kind: 'zip', file: zipOf(runDir) }, opts({ runId: 'again', limits: { maxTotalBytes: pngAndManifest - 1 } })));
+      expect(err.status).toBe(413);
+    });
+
+    it('413 when the sidecars together pass maxSidecarTotalBytes', async () => {
+      const { runDir } = fakeRun();
+      const err = await rejection(importRuns({ kind: 'dir', path: runDir }, opts({ limits: { maxSidecarTotalBytes: 1000 } })));
+      expect(err.status).toBe(413);
+      expect(err.message).toContain('sidecar files in the import are larger than');
+    });
+  });
+
+  describe('a hostile archive cannot keep the importer busy', () => {
+    const MAX = STYLES_LIMITS.maxReadBytes - 64;
+    // What used to cost 250-570 ms each: deep nesting, and ~200k keys in one object.
+    // (256 KB deep ones keep the test's disk use down; nothing about them is parsed now.)
+    const deep = () => { const d = Math.floor((MAX / 8 - 20) / 2); return `{"u":${'['.repeat(d)}${']'.repeat(d)}}`; };
+    const manyKeys = () => {
+      const parts = [];
+      let length = 10;
+      for (let i = 0; length < MAX - 20; i++) {
+        const part = `"k${i}":0`;
+        parts.push(part);
+        length += part.length + 1;
+      }
+      return `{"u":{${parts.join(',')}}}`;
+    };
+
+    async function timedImport(source) {
+      const loop = monitorEventLoopDelay({ resolution: 10 });
+      loop.enable();
+      const started = performance.now();
+      try {
+        return { result: await importRuns(source, opts()), ms: performance.now() - started, maxBlockMs: loop.max / 1e6 };
+      } catch (err) {
+        return { err, ms: performance.now() - started, maxBlockMs: loop.max / 1e6 };
+      } finally {
+        loop.disable();
+      }
+    }
+
+    it('240 hostile sidecars (up to 2 MB) nobody lists are never parsed: quick, and the event loop never stalls', async () => {
+      const { runDir } = fakeRun();
+      const [d, k] = [deep(), manyKeys()];
+      const entries = [...folderEntries(runDir, 'ci_side')];
+      for (let i = 0; i < 240; i++) entries.push({ name: `ci_side/h${i}-desktop.styles.json`, data: i % 16 === 0 ? k : d });
+      entries.push({ name: 'no-run/x-desktop.styles.json', data: k });
+      const { result, err, ms, maxBlockMs } = await timedImport({ kind: 'zip', file: writeZip(path.join(work, 'dos.zip'), entries) });
+      expect(err).toBeUndefined();
+      expect(result.warnings).toEqual(['241 sidecar files not listed in any run.json were ignored.']);
+      expect(ms).toBeLessThan(15000); // about 2 s on a laptop (was 76 s)
+      expect(maxBlockMs).toBeLessThan(100);
+    }, 60000);
+
+    it('a listed hostile sidecar is refused, and the worst shape within the limits is cheap', async () => {
+      const { runDir } = fakeRun();
+      replaceSidecar(runDir, 'index-desktop.styles.json', manyKeys());
+      const refused = await timedImport({ kind: 'dir', path: runDir });
+      expect(refused.err.status).toBe(422);
+      expect(refused.err.message).toMatch(/an object with more than 64 keys/);
+      expect(refused.maxBlockMs).toBeLessThan(100);
+
+      // Just inside every limit: ~100k small objects under an unknown key of a valid sidecar.
+      const doc = JSON.parse(fs.readFileSync(path.join(runDir, 'baselines', 'index-desktop.styles.json'), 'utf8'));
+      doc.extra = new Array(99000).fill({ a: 0 });
+      replaceSidecar(runDir, 'baselines/index-desktop.styles.json', JSON.stringify(doc));
+      replaceSidecar(runDir, 'index-desktop.styles.json', serializeStyles(fakeStyles(sha(fs.readFileSync(path.join(runDir, 'index-desktop.png'))), 'rgb(200, 30, 30)')));
+      const heavy = await timedImport({ kind: 'dir', path: runDir });
+      expect(heavy.err).toBeUndefined();
+      expect(heavy.maxBlockMs).toBeLessThan(150);
+    }, 60000);
   });
 });
