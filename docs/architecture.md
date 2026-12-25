@@ -276,7 +276,7 @@ The concurrency group `release` runs one release at a time and never cancels one
 The project includes unit, integration, and deliverable verification suites:
 
 ```bash
-# Run all 1541 Vitest unit, integration & browser tests
+# Run all Vitest unit, integration & browser tests
 npm test
 
 # Run Phase 1 Deliverable Verification (Capture & Masking)
@@ -295,72 +295,6 @@ node tests/verify-phase-4.js
 node tests/verify-phase-5.js
 ```
 
-### Verification Results
-```text
- ✓ tests/config.test.js (21 tests)
- ✓ tests/capture.test.js (8 tests)
- ✓ tests/compare.test.js (11 tests)
- ✓ tests/capture-integration.test.js (6 tests)
- ✓ tests/cli-strict.test.js (5 tests)
- ✓ tests/cli-json.test.js (26 tests)
- ✓ tests/result.test.js (26 tests)
- ✓ tests/shared-text.test.js (4 tests)
- ✓ tests/display.test.js (8 tests)
- ✓ tests/json-target.test.js (7 tests)
- ✓ tests/capture-errors.test.js (8 tests)
- ✓ tests/install-browsers.test.js (8 tests)
- ✓ tests/init.test.js (93 tests)
- ✓ tests/invocation.test.js (12 tests)
- ✓ tests/lazy-imports.test.js (14 tests)
- ✓ tests/package.test.js (19 tests)
- ✓ tests/demo-app.test.js (8 tests)
- ✓ tests/build-static-demo.test.js (16 tests)
- ✓ tests/db.test.js (19 tests)
- ✓ tests/docker.test.js (3 tests)
- ✓ tests/action.test.js (241 tests)
- ✓ tests/action-report.test.js (65 tests)
- ✓ tests/pr-comment.test.js (90 tests)
- ✓ tests/release.test.js (113 tests)
- ✓ tests/sync-readme-version.test.js (7 tests)
- ✓ tests/manifest.test.js (20 tests)
- ✓ tests/import.test.js (104 tests)
- ✓ tests/upload-import.test.js (35 tests)
- ✓ tests/import-ui.test.js (11 tests)
- ✓ tests/per-run-baselines.test.js (11 tests)
- ✓ tests/approve-all.test.js (21 tests)
- ✓ tests/approve-all-api.test.js (12 tests)
- ✓ tests/approve-styles.test.js (13 tests)
- ✓ tests/styles-sidecar.test.js (72 tests)
- ✓ tests/styles-capture.test.js (17 tests)
- ✓ tests/styles-baselines.test.js (18 tests)
- ✓ tests/explain.test.js (104 tests)
- ✓ tests/explain-wiring.test.js (22 tests)
- ✓ tests/explain-perf.test.js (11 tests)
- ✓ tests/explain-demo.test.js (4 tests)
- ✓ tests/styles-hardening.test.js (14 tests)
- ✓ tests/styles-hardening-unit.test.js (25 tests)
- ✓ tests/long-names.test.js (3 tests)
- ✓ tests/import-entries.test.js (8 tests)
- ✓ tests/import-compat.test.js (5 tests)
- ✓ tests/import-sidecars.test.js (73 tests)
- ✓ tests/import-explain-e2e.test.js (4 tests)
- ✓ tests/server.test.js (52 tests)
- ✓ tests/serve.test.js (21 tests)
- ✓ tests/storage-dir.test.js (3 tests)
- ✓ tests/urls.test.js (3 tests)
- ✓ tests/viewModels.test.js (32 tests)
- ✓ tests/theme-contrast.test.js (9 tests)
- ✓ tests/responsive-theme.test.js (9 tests)
- ✓ tests/reporter.test.js (19 tests)
- ✓ tests/a11y-axe.test.js (18 tests)
- ✓ tests/keyboard-ui.test.js (20 tests)
- ✓ tests/what-changed-ui.test.js (12 tests)
- ✓ tests/what-changed.test.js (48 tests)
-
- Test Files  59 passed (59)
-      Tests  1691 passed (1691)
-```
-
 ## Engineering Logs & Milestones
 
 Detailed implementation specifications, security audits, and architectural records:
@@ -369,11 +303,3 @@ Detailed implementation specifications, security audits, and architectural recor
 - **[Phase 3 Implementation Record](PHASE_3_EXECUTION.md)**: SQLite storage, REST API, interactive review dashboard, and security hardening.
 - **[Phase 4 Implementation Record](PHASE_4_EXECUTION.md)**: Cross-platform Docker containerization, volume sharing, and font normalization.
 - **[Phase 5 Implementation Record](PHASE_5_EXECUTION.md)**: GitHub Actions CI workflow, PR gating, Markdown step summaries, and diff archiving.
-
-## Roadmap
-
-- [x] **Phase 1:** Multi-viewport capture engine & deterministic DOM freezing.
-- [x] **Phase 2:** Pixel diffing engine, dimension normalizer & CLI test command.
-- [x] **Phase 3:** Embedded SQLite storage, REST API & interactive review dashboard.
-- [x] **Phase 4:** Cross-platform Docker containerization (`Dockerfile`, `docker-compose.yml`) for OS-independent rendering consistency.
-- [x] **Phase 5:** GitHub Actions CI workflow with automated PR checks, Markdown step summaries, and diff artifact uploads.

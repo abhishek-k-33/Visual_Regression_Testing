@@ -1,7 +1,5 @@
 # CLI commands
 
-> **Changed in this version:** errors now exit with code **2** instead of 1. Exit code 1 means only "visual differences found" (or a missing baseline in strict mode), so CI scripts can tell a regression from a broken run. See [Exit codes](#exit-codes).
-
 ## Run Automated Visual Regression Tests
 Captures screenshots across all viewports, compares against golden baselines, records results in SQLite, and reports metrics. The repo is configured against the bundled demo site, so start it first (or point `baseUrl` at your own app):
 
@@ -187,7 +185,7 @@ When the visual check fails in GitHub Actions, review it in your own dashboard i
      # or, without a checkout or an install (visual-ci from npm, at the version that ran in CI):
      npx -y visual-regression-ci@1.1.0 import ~/Downloads/visual-regression-diffs.zip
      ```
-     `-y` skips npx's "Ok to proceed?" question; the exact version (`@0.9.0`) makes npx run that release rather than whatever is newest (the first run downloads it and its dependencies). The pull request comment prints this command with the version the action used.
+     `-y` skips npx's "Ok to proceed?" question; the exact version (`@<version>`) makes npx run that release rather than whatever is newest (the first run downloads it and its dependencies). The pull request comment prints this command with the version the action used.
      It prints each imported run with its dashboard link, e.g. `http://localhost:4000/runs/run_1732440000000` (using `PORT` if you set it), and the command that opens the dashboard, written for how you ran the import (`npx visual-ci serve` when visual-ci is installed in the project, the same `npx -y visual-regression-ci@<version>` command when run through npx, `node src/cli/index.js serve` in a checkout).
 3. Imported runs carry an **Imported** badge on the dashboard and in the run header.
 
