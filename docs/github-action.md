@@ -124,14 +124,14 @@ In every mode only the folder of **this** run is uploaded (`<storage>/runs/<run-
 
 On `pull_request` events the action keeps **one comment** on the pull request with the latest result. It is created the first time a run does not pass, and every later run updates the same comment, also once everything passes again ("All N snapshots match the baselines"). A pull request that passes from the start gets no comment. For example:
 
-> ### ❌ Visual CI found visual changes
+> ### Visual CI found visual changes
 >
 > 4 snapshots: 1 changed, 1 missing baseline, 2 passed.
 >
 > | Status | Route | Viewport | Mismatch |
 > | :--- | :--- | :--- | ---: |
-> | 🔴 Changed | `/` | `mobile` | 7.04% |
-> | 🟠 Missing baseline | `/docs` | `desktop` | — |
+> | Changed | `/` | `mobile` | 7.04% |
+> | Missing baseline | `/docs` | `desktop` | — |
 >
 > **Details:** [Workflow run and step summary](#pull-request-comment) · [Artifact `visual-regression-diffs`](#pull-request-comment)
 >

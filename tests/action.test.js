@@ -693,7 +693,7 @@ describe('README and docs/github-action.md document the action', () => {
 
   it('documents the pull request comment: sample, permissions, forks, matrix comment-id, the bot author, safety', () => {
     expect(section).toMatch(/^### Pull request comment$/m);
-    expect(section).toContain('> ### ❌ Visual CI found visual changes'); // the sample
+    expect(section).toContain('> ### Visual CI found visual changes'); // the sample
     expect(section).toMatch(/permissions:\n\s+contents: read\n\s+pull-requests: write/);
     expect(section).toMatch(/pull-requests: write\s+# the pull request comment/); // in the complete workflow
     expect(section).toMatch(/\*\*Pull requests from forks:\*\* no comment/);
@@ -1887,8 +1887,8 @@ describe('the pull request comment, step by step (canned results)', { timeout: 6
     expect(calls.create).toHaveLength(1);
     const body = calls.create[0].body;
     expect(body.split('\n')[0]).toBe(stickyMarker('default'));
-    expect(body).toContain('### ❌ Visual CI found visual changes');
-    expect(body).toContain('| 🔴 Changed | ``/pri`ci\\|ng`` | `mobile` | 4.44% |');
+    expect(body).toContain('### Visual CI found visual changes');
+    expect(body).toContain('| Changed | ``/pri`ci\\|ng`` | `mobile` | 4.44% |');
     expect(body).toContain('[Artifact `visual-regression-diffs`](https://github.com/o/r/actions/runs/4242/artifacts/9001)');
     expect(body).toContain(`gh run download 4242 -R o/r -n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-regression-ci@${PKG_VERSION} import vrt-4242`);
     expect(body).toContain('commit `feedfac`'); // the PR head, not GITHUB_SHA (0123456...)
@@ -1933,7 +1933,7 @@ describe('the pull request comment, step by step (canned results)', { timeout: 6
     withRunFolder();
     const r = await go({ 'upload-artifact': 'always' }, { env: { FAKE_DOCKER_REPORT: cannedReport() }, upload: { mode: 'fail' } });
     expect(r.outputs).toMatchObject({ status: 'passed', 'comment-action': 'created' });
-    expect(r.results.comment.calls.create[0].body).toContain('### ⚠️ Visual CI: the snapshots match, but the job failed');
+    expect(r.results.comment.calls.create[0].body).toContain('### Visual CI: the snapshots match, but the job failed');
     expect(r.results['Set the result'].code).toBe(2);
   });
 
@@ -2025,7 +2025,7 @@ describe('the pull request comment, step by step (canned results)', { timeout: 6
     const r = await go({ strict: 'maybe' });
     expect(r.ran).toEqual(['runner', 'validate', 'outcome', 'comment', 'Set the result']);
     const body = r.results.comment.calls.create[0].body;
-    expect(body).toContain('### ⚠️ Visual CI failed with an error');
+    expect(body).toContain('### Visual CI failed with an error');
     expect(body).toContain('`NO_RESULT`');
     expect(r.results['Set the result'].code).toBe(2);
   });
@@ -2158,7 +2158,7 @@ describe.skipIf(!HOST_BROWSERS)('the whole action against a real page (fake dock
     expect(r.outputs).toMatchObject({ status: 'failed', 'exit-code': '1', 'comment-action': 'created' });
     const body = r.results.comment.calls.create[0].body;
     expect(body).toContain('1 snapshot: 1 changed, 0 passed.');
-    expect(body).toMatch(/^\| 🔴 Changed \| `\/` \| `desktop` \| \d+\.\d\d% \|$/m);
+    expect(body).toMatch(/^\| Changed \| `\/` \| `desktop` \| \d+\.\d\d% \|$/m);
     expect(body).toContain(`-n 'visual-regression-diffs' -D vrt-4242 && npx -y visual-regression-ci@${PKG_VERSION} import vrt-4242`);
     expect(r.results['Set the result'].code).toBe(1);
   });

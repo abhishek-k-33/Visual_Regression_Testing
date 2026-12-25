@@ -7,20 +7,20 @@ import { cliCommand as defaultCliCommand } from './invocation.js';
 export const BASELINES_DOCS_URL = 'https://github.com/abhishek-k-33/Visual_Regression_Testing#baselines-in-your-repo';
 
 /**
- * Format a status string with an emoji badge for Markdown display.
+ * Format a status string as a bold label for Markdown display.
  * @param {string} status
  * @returns {string}
  */
 export function formatStatusBadge(status) {
   switch (status) {
     case 'MATCH':
-      return '🟢 **PASSED**';
+      return '**PASSED**';
     case 'DIFF':
-      return '🔴 **FAILED**';
+      return '**FAILED**';
     case 'NEW_BASELINE':
-      return '🟡 **NEW BASELINE**';
+      return '**NEW BASELINE**';
     case 'MISSING_BASELINE':
-      return '🔴 **MISSING BASELINE**';
+      return '**MISSING BASELINE**';
     default:
       return status;
   }
@@ -59,15 +59,15 @@ export function generateSummaryMarkdown(options) {
   const totalSnapshots = results.length;
   const isPassed = failedCount === 0;
   const overallBadge = isPassed
-    ? '✅ **PASSED**'
-    : `❌ **FAILED (${failedCount} regression${failedCount === 1 ? '' : 's'})**`;
+    ? '**PASSED**'
+    : `**FAILED (${failedCount} regression${failedCount === 1 ? '' : 's'})**`;
 
   const thresholdPercent = (threshold * 100).toFixed(2);
   const branchName = gitInfo.branch ? mdCode(gitInfo.branch) : '_N/A_';
   const commitHash = gitInfo.commit_hash ? mdCode(gitInfo.commit_hash) : '_N/A_';
 
   const lines = [
-    '# 📸 Visual CI Test Report',
+    '# Visual CI Test Report',
     '',
     '| Metric | Value |',
     '| :--- | :--- |',
@@ -124,7 +124,7 @@ export function generateSummaryMarkdown(options) {
   lines.push('');
 
   if (!isPassed) {
-    lines.push('> ⚠️ **Action Required:** Visual differences were detected.');
+    lines.push('> **Action Required:** Visual differences were detected.');
     lines.push('> - Review diff screenshots uploaded in the **`visual-regression-diffs`** workflow artifact.');
     lines.push('> - Or inspect interactively on the local dashboard: `http://localhost:4000/runs/' + runId + '`.');
     if (githubActions) {
@@ -137,7 +137,7 @@ export function generateSummaryMarkdown(options) {
     }
     lines.push('');
   } else {
-    lines.push('> ✨ **All snapshots passed!** No unexpected visual regressions detected.');
+    lines.push('> **All snapshots passed!** No unexpected visual regressions detected.');
     lines.push('');
   }
 

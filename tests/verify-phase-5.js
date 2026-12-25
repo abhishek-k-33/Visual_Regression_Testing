@@ -83,10 +83,10 @@ const passMarkdown = generateSummaryMarkdown({
   ]
 });
 
-assert(passMarkdown.includes('# 📸 Visual CI Test Report'), 'Markdown report has expected title');
-assert(passMarkdown.includes('✅ **PASSED**'), 'Passing report contains PASSED badge');
+assert(passMarkdown.includes('# Visual CI Test Report'), 'Markdown report has expected title');
+assert(passMarkdown.includes('**PASSED**'), 'Passing report contains PASSED badge');
 assert(passMarkdown.includes('| `desktop` | `0.00%` | Baseline matched |'), 'Snapshot details formatted properly');
-assert(passMarkdown.includes('✨ **All snapshots passed!**'), 'Passing report includes success message');
+assert(passMarkdown.includes('**All snapshots passed!**'), 'Passing report includes success message');
 
 // 6. Test markdown generation for failing run
 const failMarkdown = generateSummaryMarkdown({
@@ -103,9 +103,9 @@ const failMarkdown = generateSummaryMarkdown({
   ]
 });
 
-assert(failMarkdown.includes('❌ **FAILED (1 regression)**'), 'Failing report indicates regression count');
-assert(failMarkdown.includes('| 🔴 **FAILED** | `/contact` | `mobile` | `4.50%` |'), 'Failing snapshot row highlights diff percentage');
-assert(failMarkdown.includes('⚠️ **Action Required:**'), 'Failing report provides clear developer remediation guidance');
+assert(failMarkdown.includes('**FAILED (1 regression)**'), 'Failing report indicates regression count');
+assert(failMarkdown.includes('| **FAILED** | `/contact` | `mobile` | `4.50%` |'), 'Failing snapshot row highlights diff percentage');
+assert(failMarkdown.includes('**Action Required:**'), 'Failing report provides clear developer remediation guidance');
 
 // 7. Test summary report file writing & GITHUB_STEP_SUMMARY integration
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'visual-ci-step-summary-'));

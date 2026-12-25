@@ -159,8 +159,8 @@ describe('validateStyles', () => {
   });
 
   it('counts text in code points: 80 emoji fit, 81 do not', () => {
-    expect(() => validateStyles(broken((d) => { d.elements[1].t = '😀'.repeat(80); }))).not.toThrow();
-    expect(() => validateStyles(broken((d) => { d.elements[1].t = '😀'.repeat(81); }))).toThrow('elements[1].t');
+    expect(() => validateStyles(broken((d) => { d.elements[1].t = '\u{1F600}'.repeat(80); }))).not.toThrow();
+    expect(() => validateStyles(broken((d) => { d.elements[1].t = '\u{1F600}'.repeat(81); }))).toThrow('elements[1].t');
   });
 });
 

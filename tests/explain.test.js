@@ -470,7 +470,7 @@ describe('explainChanges: status and availability', () => {
 
 describe('caps and serialisation', () => {
   it('strings are cut to 200 characters (never half a surrogate pair)', () => {
-    const long = `${'x'.repeat(198)}😀😀`; // 202 units
+    const long = `${'x'.repeat(198)}\u{1F600}\u{1F600}`; // 202 units
     const a = sidecar([body(), { tag: 'i', sel: 'i', box: [0, 0, 50, 50], css: { 'font-family': 'a' } }]);
     const b = sidecar([body(), { tag: 'i', sel: 'i', box: [0, 0, 50, 50], css: { 'font-family': long.slice(0, 200) } }]);
     const to = explain([[0, 0, 10, 10]], a, b).regions[0].changes[0].props[0].to;

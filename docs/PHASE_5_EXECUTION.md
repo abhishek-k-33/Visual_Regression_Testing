@@ -34,7 +34,7 @@ Phase 5 delivers full automation for visual regression testing by integrating th
 - **Fail-Safe Artifact Upload**: If visual regressions cause the test step to fail (`if: failure()`), all run artifacts (`storage/runs/`) are archived with a 7-day retention period for instant developer download.
 
 ### 2. Markdown CI Reporter (`src/cli/reporter.js`)
-- **`formatStatusBadge(status)`**: Converts test statuses (`MATCH`, `DIFF`, `NEW_BASELINE`) into clean GitHub Markdown status badges with visual indicators (🟢, 🔴, 🟡).
+- **`formatStatusBadge(status)`**: Converts test statuses (`MATCH`, `DIFF`, `NEW_BASELINE`) into clean GitHub Markdown status badges.
 - **`generateSummaryMarkdown(options)`**:
   - Renders an executive summary table listing Run ID, Git Branch, Commit SHA, Overall Status, Total Snapshots, Passed/Failed breakdown, Execution Time, and Configured Threshold.
   - Renders a snapshot breakdown table listing each Route, Viewport, Mismatch Percentage, and Status Details.

@@ -11,7 +11,7 @@ describe('src/shared/text.js', () => {
       'a\\u{1B}[2J\\u{7}\\u{7F}\\u{85}\\u{9B}\\u{200F}\\u{202E}\\u{2066}\\u{FEFF}\\u{2028}b'
     );
     expect(sanitizeForDisplay('line\nnext\r')).toBe('line\\u{A}next\\u{D}');
-    expect(sanitizeForDisplay('plain /route-é ✓ 📸')).toBe('plain /route-é ✓ 📸');
+    expect(sanitizeForDisplay('plain /route-é ✓ \u{1F4F8}')).toBe('plain /route-é ✓ \u{1F4F8}');
     expect(sanitizeForDisplay(42)).toBe('42');
     expect(UNSAFE_CHARS.test('\u202e')).toBe(true);
     expect(UNSAFE_CHARS.test('ok')).toBe(false);

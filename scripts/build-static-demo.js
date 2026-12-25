@@ -290,7 +290,7 @@ async function recordDemoRuns(storageRoot, dbApi) {
   try {
     for (const run of DEMO_RUNS) {
       variant = run.variant;
-      log(`▶ ${run.id} (${run.variant} page)`);
+      log(`${run.id} (${run.variant} page)`);
       const { code, output } = await runCli(
         ['-c', CONFIG, '-u', baseUrl, '-r', run.id, '--no-strict', ...(run.args || [])],
         env

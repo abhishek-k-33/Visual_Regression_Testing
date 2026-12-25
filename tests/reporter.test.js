@@ -33,27 +33,23 @@ describe('Reporter Module (Phase 5)', () => {
   });
 
   describe('formatStatusBadge', () => {
-    it('returns green badge for MATCH', () => {
+    it('returns a passed badge for MATCH', () => {
       const badge = formatStatusBadge('MATCH');
-      expect(badge).toContain('🟢');
       expect(badge).toContain('PASSED');
     });
 
-    it('returns red badge for DIFF', () => {
+    it('returns a failed badge for DIFF', () => {
       const badge = formatStatusBadge('DIFF');
-      expect(badge).toContain('🔴');
       expect(badge).toContain('FAILED');
     });
 
-    it('returns yellow badge for NEW_BASELINE', () => {
+    it('returns a new-baseline badge for NEW_BASELINE', () => {
       const badge = formatStatusBadge('NEW_BASELINE');
-      expect(badge).toContain('🟡');
       expect(badge).toContain('NEW BASELINE');
     });
 
-    it('returns red badge for MISSING_BASELINE', () => {
+    it('returns a missing-baseline badge for MISSING_BASELINE', () => {
       const badge = formatStatusBadge('MISSING_BASELINE');
-      expect(badge).toContain('🔴');
       expect(badge).toContain('MISSING BASELINE');
     });
 
@@ -78,14 +74,14 @@ describe('Reporter Module (Phase 5)', () => {
         ]
       });
 
-      expect(markdown).toContain('# 📸 Visual CI Test Report');
+      expect(markdown).toContain('# Visual CI Test Report');
       expect(markdown).toContain('`run_test_123`');
       expect(markdown).toContain('`main`');
       expect(markdown).toContain('`abc1234`');
-      expect(markdown).toContain('✅ **PASSED**');
+      expect(markdown).toContain('**PASSED**');
       expect(markdown).toContain('| `desktop` | `0.00%` |');
       expect(markdown).toContain('| `mobile` | `0.01%` |');
-      expect(markdown).toContain('✨ **All snapshots passed!**');
+      expect(markdown).toContain('**All snapshots passed!**');
     });
 
     it('generates an actionable failure report when regressions occur', () => {
@@ -103,9 +99,9 @@ describe('Reporter Module (Phase 5)', () => {
         ]
       });
 
-      expect(markdown).toContain('❌ **FAILED (1 regression)**');
-      expect(markdown).toContain('| 🔴 **FAILED** | `/pricing` | `mobile` | `3.85%` |');
-      expect(markdown).toContain('⚠️ **Action Required:** Visual differences were detected.');
+      expect(markdown).toContain('**FAILED (1 regression)**');
+      expect(markdown).toContain('| **FAILED** | `/pricing` | `mobile` | `3.85%` |');
+      expect(markdown).toContain('**Action Required:** Visual differences were detected.');
       expect(markdown).toContain('visual-regression-diffs');
       expect(markdown).toContain('http://localhost:4000/runs/run_fail_456');
       expect(markdown).not.toContain('npm run'); // this repository's scripts: users don't have them
@@ -165,7 +161,7 @@ describe('Reporter Module (Phase 5)', () => {
         ]
       });
 
-      expect(markdown).toContain('🟡 **NEW BASELINE**');
+      expect(markdown).toContain('**NEW BASELINE**');
       expect(markdown).toContain('New baseline master initialized');
       expect(markdown).toContain('_N/A_');
     });
@@ -183,10 +179,10 @@ describe('Reporter Module (Phase 5)', () => {
         ]
       });
       expect(markdown).toContain('| **Branch** | ``feat/`x`\\|y`` |');
-      expect(markdown).toContain('| 🔴 **FAILED** | ``/a`b\\|c`` | ``` m\\|`` ``` | `2.00%` |');
-      expect(markdown).toContain('| 🟢 **PASSED** | `/@user <img src=x onerror=y>\\u{A}\\| x \\|` | `desktop` |');
+      expect(markdown).toContain('| **FAILED** | ``/a`b\\|c`` | ``` m\\|`` ``` | `2.00%` |');
+      expect(markdown).toContain('| **PASSED** | `/@user <img src=x onerror=y>\\u{A}\\| x \\|` | `desktop` |');
       // Every table row still has exactly its five cells (escaped pipes don't split cells).
-      for (const row of markdown.split('\n').filter((l) => l.startsWith('| 🔴') || l.startsWith('| 🟢'))) {
+      for (const row of markdown.split('\n').filter((l) => /^\| \*\*(PASSED|FAILED)\*\* \|/.test(l))) {
         expect(row.replace(/\\\|/g, '').split('|')).toHaveLength(7);
       }
     });
@@ -207,7 +203,7 @@ describe('Reporter Module (Phase 5)', () => {
       });
       expect(markdown).toContain('| Status | Route | Viewport | Mismatch | Details | What changed |');
       expect(markdown).toContain('| :--- | :--- | :--- | :--- | :--- | :--- |');
-      const rows = markdown.split('\n').filter((l) => l.startsWith('| 🔴') || l.startsWith('| 🟢'));
+      const rows = markdown.split('\n').filter((l) => /^\| \*\*(PASSED|FAILED)\*\* \|/.test(l));
       expect(rows[0].endsWith('| `` h1: color \\| `x` `` |')).toBe(true);
       expect(rows[1].endsWith('| `not available (no-baseline-styles)` |')).toBe(true);
       expect(rows[2].endsWith('| Baseline matched | — |')).toBe(true);
