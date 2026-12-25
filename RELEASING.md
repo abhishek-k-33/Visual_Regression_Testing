@@ -169,7 +169,7 @@ This proves that trusted publishing works end to end (and it uses the trusted pu
    git commit -am "chore: release 0.9.1"
    ```
 
-   `npm version` changes the version in `package.json` and `package-lock.json`, then runs the `version` script (`scripts/sync-readme-version.js`), which sets every version `README.md` pins (`visual-regression-ci@0.9.0`, `visual-ci:0.9.0`, `...Testing@v0.9.0`) to the new one. `--no-git-tag-version` stops npm from committing and tagging by itself: you commit here, and the tag comes after the merge. Push, open a pull request and merge it once CI is green.
+   `npm version` changes the version in `package.json` and `package-lock.json`, then runs the `version` script (`scripts/sync-readme-version.js`), which sets every version `README.md` and `docs/*.md` pin (`visual-regression-ci@0.9.0`, `visual-ci:0.9.0`, `...Testing@v0.9.0`) to the new one. `--no-git-tag-version` stops npm from committing and tagging by itself: you commit here, and the tag comes after the merge. Push, open a pull request and merge it once CI is green.
 
 2. Tag the merged commit and push the tag:
 
@@ -184,7 +184,7 @@ This proves that trusted publishing works end to end (and it uses the trusted pu
 
 ## Every later release
 
-1. Bump the version in a pull request (`npm version <x.y.z> --no-git-tag-version`, which also updates `README.md`, then commit), merge it.
+1. Bump the version in a pull request (`npm version <x.y.z> --no-git-tag-version`, which also updates `README.md` and `docs/`, then commit), merge it.
 2. `git switch main && git pull && git tag v<x.y.z> && git push origin v<x.y.z>`.
 
 A **prerelease** such as `v1.0.0-rc.1` is published on npm under the dist-tag `next` (so `npm i visual-regression-ci` still installs the last full release), gets only the image tag `:1.0.0-rc.1`, is marked as a prerelease on GitHub, and does **not** move `v1`.

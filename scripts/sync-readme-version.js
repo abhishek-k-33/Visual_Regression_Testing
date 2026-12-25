@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Sets every version the README pins to the package.json version. It runs as the
+// Sets every version that README.md and docs/*.md pin to the package.json version. It runs as the
 // "version" script, so `npm version 0.9.1 --no-git-tag-version` bumps package.json,
-// package-lock.json and README.md together. Only pinned forms change:
+// package-lock.json, README.md and the docs together. Only pinned forms change:
 //
 //   visual-regression-ci@X.Y.Z                         npx -y visual-regression-ci@0.9.0 import ...
 //   visual-ci:X.Y.Z                                  ghcr.io/abhishek-k-33/visual-ci:0.9.0
@@ -12,7 +12,7 @@
 // Never the moving tags (@v0), other packages or actions, or <version> placeholders.
 // tests/action.test.js checks that every pin equals the package.json version.
 //
-//   node scripts/sync-readme-version.js [README file]   (default: README.md in the working directory)
+//   node scripts/sync-readme-version.js [file]   (default: README.md and docs/*.md in the working directory)
 //
 // This script is not shipped (scripts/ is not in "files").
 import fs from 'node:fs';
@@ -50,12 +50,21 @@ export function syncVersion(text, version) {
   return { text: out, count };
 }
 
+/** The Markdown files directly in docs/ (none when there is no docs folder). */
+function docsFiles() {
+  if (!fs.existsSync('docs')) return [];
+  return fs.readdirSync('docs').filter((f) => f.endsWith('.md')).sort().map((f) => `docs/${f}`);
+}
+
 function main() {
-  const file = path.resolve(process.argv[2] || 'README.md');
+  const files = process.argv[2] ? [process.argv[2]] : ['README.md', ...docsFiles()];
   const { version } = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
-  const { text, count } = syncVersion(fs.readFileSync(file, 'utf8'), version);
-  fs.writeFileSync(file, text);
-  console.log(`${path.basename(file)}: ${count} pinned versions set to ${version}.`);
+  for (const file of files) {
+    const { text, count } = syncVersion(fs.readFileSync(file, 'utf8'), version);
+    if (count === 0 && file.startsWith('docs/')) continue;
+    fs.writeFileSync(file, text);
+    console.log(`${file}: ${count} pinned versions set to ${version}.`);
+  }
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main();

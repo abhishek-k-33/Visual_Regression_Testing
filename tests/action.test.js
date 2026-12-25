@@ -30,6 +30,7 @@ const action = readYaml('action.yml');
 const workflow = readYaml('.github/workflows/visual-ci.yml');
 const selftest = readYaml('.github/workflows/action-selftest.yml');
 const readme = fs.readFileSync('README.md', 'utf8');
+const actionDocs = fs.readFileSync('docs/github-action.md', 'utf8');
 const PKG_VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
 const steps = action.runs.steps;
 const stepById = (id) => steps.find((s) => s.id === id);
@@ -643,12 +644,12 @@ mkdir -p "$out" && echo '{}' > "$out/run.json"
   });
 });
 
-describe('README documents the action', () => {
+describe('README and docs/github-action.md document the action', () => {
   const section = (() => {
-    const at = readme.search(/^## .*Use it in your repo \(GitHub Action\)/m);
+    const at = actionDocs.search(/^## .*Use it in your repo \(GitHub Action\)/m);
     if (at === -1) return '';
-    const next = readme.slice(at + 3).search(/^## /m);
-    return next === -1 ? readme.slice(at) : readme.slice(at, at + 3 + next);
+    const next = actionDocs.slice(at + 3).search(/^## /m);
+    return next === -1 ? actionDocs.slice(at) : actionDocs.slice(at, at + 3 + next);
   })();
 
   it('has a "Use it in your repo (GitHub Action)" section with a usage snippet', () => {
@@ -720,12 +721,14 @@ describe('README documents the action', () => {
     expect(readme).toContain(`npx -y visual-regression-ci@${PKG_VERSION} import`);
   });
 
-  it('every pinned version in the README is the package.json version (bump it with each release)', () => {
-    const pins = [...readme.matchAll(/(?:visual-regression-ci@|visual-ci:)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g)].map((m) => m[1]);
-    const tags = [...readme.matchAll(/(?:@|#)v(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]);
+  it('every pinned version in the README and docs/ is the package.json version (bump it with each release)', () => {
+    const docs = fs.readdirSync('docs').filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(`docs/${f}`, 'utf8'));
+    const text = [readme, ...docs].join('\n');
+    const pins = [...text.matchAll(/(?:visual-regression-ci@|visual-ci:)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/g)].map((m) => m[1]);
+    const tags = [...text.matchAll(/(?:@|#)v(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]);
     expect(pins.length).toBeGreaterThanOrEqual(4);
     const stale = [...pins, ...tags].filter((v) => v !== PKG_VERSION);
-    expect(stale, `README pins other versions than ${PKG_VERSION}`).toEqual([]);
+    expect(stale, `README or docs/ pins other versions than ${PKG_VERSION}`).toEqual([]);
   });
 
   it('documents pull_request only, duplicates with a concurrency group, and PAT / App tokens', () => {
