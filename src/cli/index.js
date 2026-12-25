@@ -258,7 +258,7 @@ program
         runId,
         outputDir: path.join(storageRoot, 'runs'),
         onProgress: (snap) => {
-          log.info(`    📸 Captured ${snap.route} @ ${snap.viewport}`);
+          log.info(`    Captured ${snap.route} @ ${snap.viewport}`);
           if (!snap.networkIdle) log.info(NOT_IDLE_NOTE);
         }
       });

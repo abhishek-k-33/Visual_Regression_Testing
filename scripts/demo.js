@@ -22,7 +22,7 @@ server.listen(PORT, '127.0.0.1', async () => {
     const demoRun1 = `demo_baseline_${Date.now()}`;
     const demoRun2 = `demo_regression_${Date.now()}`;
 
-    console.log('▶ Step 1: Establishing initial golden master baselines...');
+    console.log('Step 1: Establishing initial golden master baselines...');
     await execFileAsync('node', [
       'src/cli/index.js',
       'test',
@@ -33,10 +33,10 @@ server.listen(PORT, '127.0.0.1', async () => {
     ]);
     console.log('  ✓ Baseline captured and stored successfully.');
 
-    console.log('\n▶ Step 2: Inducing intentional visual regressions (layout shift + color mutation)...');
+    console.log('\nStep 2: Inducing intentional visual regressions (layout shift + color mutation)...');
     isMutated = true;
 
-    console.log('\n▶ Step 3: Running Visual CI to detect regression...');
+    console.log('\nStep 3: Running Visual CI to detect regression...');
     try {
       await execFileAsync('node', [
         'src/cli/index.js',
@@ -60,10 +60,10 @@ server.listen(PORT, '127.0.0.1', async () => {
     }
 
     console.log('══════════════════════════════════════════════════════');
-    console.log('  🎯 Interactive Demo Ready! See it live:');
+    console.log('  Interactive Demo Ready! See it live:');
     console.log('══════════════════════════════════════════════════════');
-    console.log(`  📊 Main Dashboard : http://localhost:4000`);
-    console.log(`  🔍 Inspect Run    : http://localhost:4000/runs/${demoRun2}`);
+    console.log(`  Main Dashboard : http://localhost:4000`);
+    console.log(`  Inspect Run    : http://localhost:4000/runs/${demoRun2}`);
     console.log('══════════════════════════════════════════════════════');
     console.log('  Try these interactive features on the web page:');
     console.log('  1. Drag the Split Slider left & right to wipe before/after.');

@@ -9,7 +9,7 @@ The dashboard has these pages:
   - **Visual Regressions**: Highlights failing runs with coral red gradient and alert icon.
 - **Import CI run**: button (and drop target for the whole page) that uploads a CI artifact zip; see [Review a CI Run Locally](cli.md#review-a-ci-run-locally-dashboard-upload-or-visual-ci-import). Not shown in the read-only static demo.
 - **Real-Time Toolbar**: Client-side filter toggle buttons (`All`, `Passed`, `Approved`, `Regressions`) and quick search input.
-- **Test Runs Table**: Displays status pills, cyan monospace Run IDs, Git context badges (`🌿 branch`, `#commit`; long branch names are truncated, full name on hover), snapshot counts per status (only the ones present: diff, rejected, new baseline, approved, match), creation times (UTC), and prominent **Inspect** buttons.
+- **Test Runs Table**: Displays status pills, cyan monospace Run IDs, Git context badges (`branch`, `#commit`; long branch names are truncated, full name on hover), snapshot counts per status (only the ones present: diff, rejected, new baseline, approved, match), creation times (UTC), and prominent **Inspect** buttons.
 - **Pagination**: Minimal footer with item range indicator and navigation controls.
 
 ## Run Detail Studio (`GET /runs/:id`)

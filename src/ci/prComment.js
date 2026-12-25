@@ -161,23 +161,23 @@ function headline(r, commentId, uploadFailed) {
   const label = commentId && commentId !== 'default' ? ` (${mdCode(commentId, { table: false })})` : '';
   const { total, passed, changed, missing_baseline: missing, new_baseline: created } = r.counts;
   const newBaselines = created > 0 ? `, ${plural(created, 'new baseline')} created` : '';
-  const uploadLine = ['', '⚠️ **Uploading the artifact failed**, so the job fails. Artifact names must be unique within a workflow run: in a matrix, give each use its own `artifact-name`.'];
+  const uploadLine = ['', '**Uploading the artifact failed**, so the job fails. Artifact names must be unique within a workflow run: in a matrix, give each use its own `artifact-name`.'];
   if (r.status === 'passed') {
     const all = total === 0 ? 'No snapshots were checked' : `All ${plural(total, 'snapshot')} match the baselines`;
-    if (uploadFailed) return [`### ⚠️ Visual CI: the snapshots match, but the job failed${label}`, '', `${all}${newBaselines}.`, ...uploadLine];
-    return [`### ✅ Visual CI passed${label}`, '', `${all}${newBaselines}.`];
+    if (uploadFailed) return [`### Visual CI: the snapshots match, but the job failed${label}`, '', `${all}${newBaselines}.`, ...uploadLine];
+    return [`### Visual CI passed${label}`, '', `${all}${newBaselines}.`];
   }
   const extra = uploadFailed ? uploadLine : [];
   if (r.status === 'failed') {
     const parts = [`${changed} changed`];
     if (missing > 0) parts.push(plural(missing, 'missing baseline'));
     parts.push(`${passed} passed`);
-    return [`### ❌ Visual CI found visual changes${label}`, '', `${plural(total, 'snapshot')}: ${parts.join(', ')}${newBaselines}.`, ...extra];
+    return [`### Visual CI found visual changes${label}`, '', `${plural(total, 'snapshot')}: ${parts.join(', ')}${newBaselines}.`, ...extra];
   }
   const code = typeof r.error?.code === 'string' && ERROR_CODE.test(r.error.code) ? r.error.code : 'INTERNAL';
   const message = truncate(r.error?.message ?? '', MAX_ERROR_MESSAGE_LENGTH).trim();
   return [
-    `### ⚠️ Visual CI failed with an error${label}`,
+    `### Visual CI failed with an error${label}`,
     '',
     `${mdCode(code, { table: false })}${message ? `: ${mdCode(message, { table: false })}` : ''}`,
     ...extra
@@ -198,7 +198,7 @@ function headlineOf(s) {
 }
 
 function tableRow(s, withHeadline) {
-  const status = s.status === 'DIFF' ? '🔴 Changed' : '🟠 Missing baseline';
+  const status = s.status === 'DIFF' ? 'Changed' : 'Missing baseline';
   const mismatch = s.status === 'DIFF' ? formatPercent(s.mismatch_percentage) : '—';
   const what = withHeadline ? ` ${headlineOf(s) === null ? '—' : mdCode(headlineOf(s))} |` : '';
   return `| ${status} | ${cell(s.route)} | ${cell(s.viewport)} | ${mismatch} |${what}`;

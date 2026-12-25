@@ -131,7 +131,7 @@ describe('fitChanges is bounded', () => {
     };
   };
 
-  it.each(['"', '😀', 'a'])('%s: a few serialisations, well under a second, and the result fits', (char) => {
+  it.each(['"', '\u{1F600}', 'a'])('%s: a few serialisations, well under a second, and the result fits', (char) => {
     const doc = worst(char);
     validateChanges(doc);
     const stats = {};

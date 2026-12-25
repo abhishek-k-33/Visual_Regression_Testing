@@ -110,7 +110,7 @@ describe('mdCode: untrusted text as a code span', () => {
   });
 
   it('truncate never splits a surrogate pair and marks the cut', () => {
-    expect(truncate('📸📸📸', 2)).toBe('📸…');
+    expect(truncate('\u{1F4F8}\u{1F4F8}\u{1F4F8}', 2)).toBe('\u{1F4F8}…');
     expect(truncate('abc', 3)).toBe('abc');
   });
 });
@@ -157,7 +157,7 @@ const OPTIONS = {
   headSha: 'abcdef0123456789abcdef0123456789abcdef01',
   now: new Date('2026-11-26T09:30:12Z')
 };
-const tableRows = (md) => md.split('\n').filter((l) => /^\| (🔴|🟠) /.test(l));
+const tableRows = (md) => md.split('\n').filter((l) => /^\| (Changed|Missing baseline) /.test(l));
 
 describe('renderComment', () => {
   it('starts with the hidden marker for the comment id', () => {
@@ -171,7 +171,7 @@ describe('renderComment', () => {
 
   it('a pass: says all N match, no table, no import snippet without an artifact', () => {
     const md = renderComment(report(), { ...OPTIONS, artifactUrl: '', artifactName: '' });
-    expect(md).toContain('### ✅ Visual CI passed');
+    expect(md).toContain('### Visual CI passed');
     expect(md).toContain('All 4 snapshots match the baselines.');
     expect(tableRows(md)).toEqual([]);
     expect(md).not.toContain('| Status |');
@@ -194,13 +194,13 @@ describe('renderComment', () => {
       snapshot({ route: '/new', status: 'MISSING_BASELINE', mismatch_percentage: 0 }),
       snapshot({ route: '/fresh', status: 'NEW_BASELINE' })
     ]), OPTIONS);
-    expect(md).toContain('### ❌ Visual CI found visual changes');
+    expect(md).toContain('### Visual CI found visual changes');
     expect(md).toContain('5 snapshots: 2 changed, 1 missing baseline, 1 passed.');
     expect(md).toContain('| Status | Route | Viewport | Mismatch |');
     expect(tableRows(md)).toEqual([
-      '| 🔴 Changed | `/pricing` | `desktop` | 3.46% |',
-      '| 🔴 Changed | `/tiny` | `mobile` | <0.01% |',
-      '| 🟠 Missing baseline | `/new` | `desktop` | — |'
+      '| Changed | `/pricing` | `desktop` | 3.46% |',
+      '| Changed | `/tiny` | `mobile` | <0.01% |',
+      '| Missing baseline | `/new` | `desktop` | — |'
     ]);
     expect(md).not.toContain('/fresh');
   });
@@ -269,17 +269,17 @@ describe('renderComment', () => {
 
   it('shows — for an empty route or viewport instead of a blank code span', () => {
     const md = renderComment(failedReport([snapshot({ route: '', viewport: null, status: 'DIFF', mismatch_percentage: 1 })]), OPTIONS);
-    expect(tableRows(md)).toEqual(['| 🔴 Changed | — | — | 1.00% |']);
+    expect(tableRows(md)).toEqual(['| Changed | — | — | 1.00% |']);
   });
 
   it('a pass whose artifact upload failed says the job failed (it exits 2)', () => {
     const md = renderComment(report(), { ...OPTIONS, artifactUrl: '', uploadFailed: true });
-    expect(md).toContain('### ⚠️ Visual CI: the snapshots match, but the job failed');
+    expect(md).toContain('### Visual CI: the snapshots match, but the job failed');
     expect(md).toContain('All 4 snapshots match the baselines.');
-    expect(md).toContain('⚠️ **Uploading the artifact failed**, so the job fails.');
+    expect(md).toContain('**Uploading the artifact failed**, so the job fails.');
     expect(md).not.toContain('Visual CI passed');
     const diff = renderComment(failedReport([snapshot({ status: 'DIFF' })]), { ...OPTIONS, artifactUrl: '', uploadFailed: true });
-    expect(diff).toContain('### ❌ Visual CI found visual changes');
+    expect(diff).toContain('### Visual CI found visual changes');
     expect(diff).toContain('**Uploading the artifact failed**');
     expect(renderComment(report(), OPTIONS)).not.toContain('Uploading the artifact failed');
   });
@@ -287,7 +287,7 @@ describe('renderComment', () => {
   it('a missing baseline only (strict mode) is a failure with its row', () => {
     const md = renderComment(failedReport([snapshot({ status: 'MISSING_BASELINE' })]), OPTIONS);
     expect(md).toContain('1 snapshot: 0 changed, 1 missing baseline, 0 passed.');
-    expect(tableRows(md)).toEqual(['| 🟠 Missing baseline | `/` | `desktop` | — |']);
+    expect(tableRows(md)).toEqual(['| Missing baseline | `/` | `desktop` | — |']);
   });
 
   it('an error: code and sanitised message; the artifact is for debugging only, no import snippet', () => {
@@ -298,7 +298,7 @@ describe('renderComment', () => {
       counts: { total: 0, passed: 0, changed: 0, missing_baseline: 0, new_baseline: 0 },
       snapshots: []
     }), OPTIONS);
-    expect(md).toContain('### ⚠️ Visual CI failed with an error');
+    expect(md).toContain('### Visual CI failed with an error');
     expect(md).toContain('`NAVIGATION_FAILED`: `page.goto: net::ERR\\u{202E} @admin [x](javascript:1) <img src=x>\\u{A}next`');
     expect(md).toContain('for debugging only');
     expect(md).toContain('cannot be imported');
@@ -314,7 +314,7 @@ describe('renderComment', () => {
   it('no report (visual-ci never ran) is an error comment', () => {
     for (const r of [null, undefined, {}, { status: 'great' }]) {
       const md = renderComment(r, OPTIONS);
-      expect(md).toContain('### ⚠️ Visual CI failed with an error');
+      expect(md).toContain('### Visual CI failed with an error');
       expect(md).toContain('`NO_RESULT`');
     }
   });
@@ -338,7 +338,7 @@ describe('renderComment', () => {
   });
 
   it('a non-default comment id is named in the headline', () => {
-    expect(renderComment(report(), { ...OPTIONS, commentId: 'firefox' })).toContain('### ✅ Visual CI passed (`firefox`)');
+    expect(renderComment(report(), { ...OPTIONS, commentId: 'firefox' })).toContain('### Visual CI passed (`firefox`)');
   });
 
   it(`shows at most ${MAX_TABLE_ROWS} rows, then "…and N more"`, () => {
@@ -365,7 +365,7 @@ describe('renderComment', () => {
     expect(MAX_COMMENT_LENGTH).toBe(60000);
     expect(Buffer.byteLength(md, 'utf8')).toBeLessThanOrEqual(MAX_COMMENT_LENGTH);
     expect(md.split('\n')[0]).toBe('<!-- visual-ci:sticky id=default -->');
-    expect(md).toContain('### ❌ Visual CI found visual changes');
+    expect(md).toContain('### Visual CI found visual changes');
     expect(md).toContain('60 snapshots: 60 changed, 0 passed.');
     const shown = tableRows(md).length;
     expect(shown).toBeGreaterThan(0);
@@ -382,7 +382,7 @@ describe('renderComment', () => {
 
   it('multi-byte routes: the cap is in bytes, so it holds even if GitHub counts bytes', () => {
     // 2,000 emoji per route are 8 kB of UTF-8 per row: 50 rows would be about 400 kB.
-    const snaps = Array.from({ length: 50 }, (_, i) => snapshot({ route: `/${i}${'📸'.repeat(2000)}`, status: 'DIFF' }));
+    const snaps = Array.from({ length: 50 }, (_, i) => snapshot({ route: `/${i}${'\u{1F4F8}'.repeat(2000)}`, status: 'DIFF' }));
     const md = renderComment(failedReport(snaps), OPTIONS);
     expect(Buffer.byteLength(md, 'utf8')).toBeLessThanOrEqual(MAX_COMMENT_LENGTH);
     expect(md).toContain('(the comment size limit)');
@@ -448,8 +448,8 @@ describe('renderComment: the "What changed" column (since 1.1.0)', () => {
     const md = renderComment(failedReport([explained('h1: color; a.btn: background-color'), snapshot({ status: 'MISSING_BASELINE', route: '/new' })]), OPTIONS);
     expect(md).toContain('| Status | Route | Viewport | Mismatch | What changed |\n| :--- | :--- | :--- | ---: | :--- |');
     const rows = tableRows(md);
-    expect(rows[0]).toBe('| 🔴 Changed | `/` | `desktop` | 2.00% | `h1: color; a.btn: background-color` |');
-    expect(rows[1]).toBe('| 🟠 Missing baseline | `/new` | `desktop` | — | — |');
+    expect(rows[0]).toBe('| Changed | `/` | `desktop` | 2.00% | `h1: color; a.btn: background-color` |');
+    expect(rows[1]).toBe('| Missing baseline | `/new` | `desktop` | — | — |');
   });
 
   it('is left out when no row has a headline (older results, explain unavailable)', () => {
